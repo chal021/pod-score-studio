@@ -42,6 +42,7 @@
         <label>Sound <select id="mode">
           <option value="under">Music under the video's own sound</option>
           <option value="replace">Music only (replace the sound)</option></select></label>
+        <label>Quality <select id="quality"><option value="fast">Fast (2B turbo)</option><option value="high">High (XL turbo + 4B planner)</option><option value="best">Best (XL sft, 50 steps + 4B planner)</option></select></label>
         <label>Takes per cue <select id="takes"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
       </div>
       <button id="startBtn" class="primary">Watch and score it</button>
@@ -80,6 +81,7 @@
           <label class="grow">Style <input id="plStyle"></label>
           <label class="grow">Instruments <input id="plInst"></label>
           <label>Key <input id="plKey" size="9"></label>
+          <label>Quality <select id="plQuality"><option value="fast">Fast (2B turbo)</option><option value="high">High (XL turbo + 4B planner)</option><option value="best">Best (XL sft, 50 steps + 4B planner)</option></select></label>
         </div>
         <div class="row">
           <button id="planSave">Save</button>

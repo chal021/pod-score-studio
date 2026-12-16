@@ -205,7 +205,7 @@ def main() -> int:
     for k in blend_joins:
         a, b = cues[k - 1], cues[k]
         t = b["start"]
-        key = hashlib.sha1(json.dumps([a["id"], a.get("take", 0), state[str(a["id"])].get("seeds"), a["caption"],
+        key = hashlib.sha1(json.dumps([job.get("dit"), a["id"], a.get("take", 0), state[str(a["id"])].get("seeds"), a["caption"],
                                        b["id"], b.get("take", 0), state[str(b["id"])].get("seeds"), b["caption"],
                                        t]).encode()).hexdigest()[:16]
         cache = out_dir / "joins" / f"join{k:02d}_{key}.wav"

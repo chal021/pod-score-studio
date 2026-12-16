@@ -7,7 +7,10 @@ Music for your films. Pick a Render Studio render from the network volume (or up
    other videos, 3–20 s each. For each section it notes what happens, the mood, the intensity (1–10), the pace
    and sudden "hit" moments. Then it plans the **cues**: where the music's mood changes, one style, instruments,
    key and tempo for the whole score.
-2. **Compose.** ACE-Step 1.5 (turbo DiT + 1.7B LM) composes each cue at its exact length, 2 takes by default.
+2. **Compose.** ACE-Step 1.5 composes each cue at its exact length, 2 takes by default.
+   - **Quality** (per project): **Fast** = 2B turbo + 1.7B planner; **High** (default) = XL 4B turbo + 4B planner;
+     **Best** = XL 4B sft at 50 steps + 4B planner. The XL models and the 4B planner download to the volume the first
+     time they're used (about 46 GB in all).
    - **Early endings:** ACE-Step often ends a piece early and leaves silence. That silence is continued with a
      repaint; a take that still ends early is marked ⚠.
    - **Joins:** each **blend** join is smoothed with ACE-Step's repaint, which regenerates ±4 s around it so one
@@ -49,8 +52,8 @@ It's started from the Pods page (broker job `score-studio`, spec gpu-24). The br
 - `TS_AUTHKEY` = `{{ RUNPOD_SECRET_ts_authkey }}` and `TS_HOSTNAME` = `score-studio`: for `ssh root@score-studio` from the Jetson.
 
 **Optional variables:**
-- `ACE_DIT` (`acestep-v15-turbo`);
-- `ACE_LM` (`acestep-5Hz-lm-1.7B`; empty = no LM);
+- `ACE_QUALITY` (`high`): default level for new projects (`fast`, `high`, `best`);
+- `ACE_DIT`, `ACE_LM`: force a music model / planner for every level (`ACE_LM` empty = no planner);
 - `SCORE_DIR`, `ACE_CHECKPOINTS`, `QWEN_WEIGHTS`, `RENDERS_DIR`;
 - `SCORE_FAKE=1`: stand-in models, for testing without a GPU.
 

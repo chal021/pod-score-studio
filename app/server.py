@@ -76,7 +76,7 @@ def health():
 
 @app.get("/api/status")
 def status():
-    return {"idle": idle.info(), "models": pipeline.models, "user": store.USER, "volume": store.HAS_VOLUME,
+    return {"idle": idle.info(), "models": pipeline.models, "default_quality": pipeline.DEFAULT_QUALITY, "user": store.USER, "volume": store.HAS_VOLUME,
             "fake": pipeline.FAKE, "busy": pipeline.active(),
             "queue": [{"id": j["id"], "pid": j["pid"], "kind": j["kind"], "status": j["status"]}
                       for j in pipeline.jobs.values() if j["status"] in ("queued", "running")]}
@@ -109,6 +109,7 @@ def renders():
 @app.post("/api/projects")
 async def new_project(name: str = Form(""), note: str = Form(""), script: str = Form(""),
                       mode: str = Form("under"), takes: int = Form(2), render: str = Form(""),
+                      quality: str = Form(""),
                       video: UploadFile | None = File(None), script_file: UploadFile | None = File(None)):
     if not video and not render:
         raise HTTPException(400, "choose a video file or a Render Studio render")
@@ -148,6 +149,7 @@ async def new_project(name: str = Form(""), note: str = Form(""), script: str = 
     p.update(note=note.strip()[:1000], script_text=script[:200_000], takes=max(1, min(4, int(takes))),
              mode="replace" if mode == "replace" or not p["video"]["has_audio"] else "under")
     p["music_db"] = 0.0 if p["mode"] == "replace" else -8.0
+    p["quality"] = quality if quality in pipeline.QUALITY else pipeline.DEFAULT_QUALITY
     store.save(p)
     j = _submit(p["id"], "score")
     return {"project": p, "job": j}
@@ -167,6 +169,8 @@ async def patch_project(pid: str, request: Request):
     for k in ("name", "note"):
         if isinstance(body.get(k), str):
             p[k] = body[k].strip()[:1000] or p[k]
+    if body.get("quality") in pipeline.QUALITY:
+        p["quality"] = body["quality"]
     if body.get("mode") in ("under", "replace"):
         p["mode"] = body["mode"]
     if "music_db" in body:

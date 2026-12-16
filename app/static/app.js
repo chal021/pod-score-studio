@@ -5,6 +5,7 @@ const ts = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}
 let cur = null;        // the open project
 let pollTimer = null;
 let src = "render";
+let defaultQuality = "high";
 
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
@@ -23,6 +24,7 @@ function show(view) {
 async function status() {
   try {
     const s = await api("/api/status");
+    if (s.default_quality && defaultQuality !== s.default_quality) { defaultQuality = s.default_quality; if (!$("#newView").hidden || !cur) $("#quality").value = defaultQuality; }
     const m = s.models.state === "ready" ? "models ready" : s.models.state === "downloading"
       ? `downloading ${s.models.detail}` : `models: ${s.models.state} ${s.models.detail || ""}`;
     const idle = s.idle.enabled ? ` · shuts down after ${Math.ceil(s.idle.seconds_left / 60)} idle min` : "";
@@ -57,7 +59,7 @@ $("#newBtn").onclick = newScore;
 $("#startBtn").onclick = async () => {
   const fd = new FormData();
   fd.append("name", $("#pname").value); fd.append("note", $("#note").value);
-  fd.append("mode", $("#mode").value); fd.append("takes", $("#takes").value);
+  fd.append("mode", $("#mode").value); fd.append("takes", $("#takes").value); fd.append("quality", $("#quality").value);
   if (src === "render") {
     if (!$("#renderSel").value) return ($("#newMsg").textContent = "Pick a render first.");
     fd.append("render", $("#renderSel").value);
@@ -95,6 +97,7 @@ function render(job) {
   $("#pmode").value = p.mode; $("#pdb").value = p.music_db; $("#pdbv").textContent = p.music_db;
   const plan = p.plan || {};
   $("#plStyle").value = plan.style || ""; $("#plInst").value = plan.instruments || ""; $("#plKey").value = plan.key || "";
+  $("#plQuality").value = p.quality || defaultQuality;
   const has = !!(p.outputs && p.outputs.final);
   for (const [id, f] of [["#dlScore", "score.wav"], ["#dlSheet", "cue_sheet.txt"]]) {
     $(id).href = `/api/projects/${p.id}/file/${f}`; $(id).hidden = !has;
@@ -200,11 +203,11 @@ $("#remixBtn").onclick = async () => {
   run("remix");
 };
 $("#planSave").onclick = async () => {
-  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { style: $("#plStyle").value, instruments: $("#plInst").value, key: $("#plKey").value })).project;
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { style: $("#plStyle").value, instruments: $("#plInst").value, key: $("#plKey").value, quality: $("#plQuality").value })).project;
   render();
 };
 $("#recomposeBtn").onclick = async () => {
-  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { style: $("#plStyle").value, instruments: $("#plInst").value, key: $("#plKey").value })).project;
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { style: $("#plStyle").value, instruments: $("#plInst").value, key: $("#plKey").value, quality: $("#plQuality").value })).project;
   if (confirm("Compose every cue again? Your takes are replaced.")) run("recompose");
 };
 $("#rereadBtn").onclick = () => { if (confirm("Watch the film again and make a new cue sheet? Cue edits are lost.")) run("reread"); };

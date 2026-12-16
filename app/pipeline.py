@@ -29,6 +29,15 @@ FAKE = os.environ.get("SCORE_FAKE") == "1"
 WORKERS = Path(__file__).resolve().parents[1] / "workers"
 PY = os.environ.get("WORKER_PYTHON", sys.executable)
 
+# Quality levels: (ACE-Step music model, its 5 Hz planner LM). Weights beyond the main repo
+# (2B turbo + 1.7B LM) download to the volume the first time a level is used.
+QUALITY = {"fast": ("acestep-v15-turbo", "acestep-5Hz-lm-1.7B"),
+           "high": ("acestep-v15-xl-turbo", "acestep-5Hz-lm-4B"),
+           "best": ("acestep-v15-xl-sft", "acestep-5Hz-lm-4B")}
+DEFAULT_QUALITY = os.environ.get("ACE_QUALITY", "high")
+MAIN_PARTS = {"acestep-v15-turbo", "acestep-5Hz-lm-1.7B"}
+_dl_lock = threading.Lock()
+
 jobs: dict[str, dict] = {}
 work: "queue.Queue[str]" = queue.Queue()
 busy = threading.Event()
@@ -189,10 +198,13 @@ def compose(job: dict, p: dict, regen: list[int] | None) -> None:
         res = _fake_compose(d, p, regen)
     else:
         wait_models(job)
+        dit, lm = QUALITY.get(p.get("quality") or DEFAULT_QUALITY, QUALITY[DEFAULT_QUALITY])
+        dit, lm = os.environ.get("ACE_DIT") or dit, os.environ.get("ACE_LM", lm)
+        ensure_ace(job, [x for x in (dit, lm) if x])
         res = _worker_run(job, "make_music.py", {
             "checkpoints": str(store.ACE_CHECKPOINTS), "out_dir": str(d), "key": p["plan"].get("key", ""),
             "timesig": "4", "takes": int(p.get("takes", 2)), "regen": regen, "repaint_joins": True,
-            "lm": os.environ.get("ACE_LM", "acestep-5Hz-lm-1.7B"), "dit": os.environ.get("ACE_DIT", "acestep-v15-turbo"),
+            "lm": lm, "dit": dit,
             "cues": p["cues"]}, d / "music.json", 40, 55, "Composing")
     cues = p["cues"]
     for c in cues:
@@ -256,6 +268,17 @@ def prefetch() -> None:
     except Exception as e:                      # noqa: BLE001
         log.error("model download failed: %s", e)
         models.update(state="error", detail=str(e)[:300])
+
+
+def ensure_ace(job: dict, names: list[str]) -> None:
+    """Download ACE-Step sub-models (XL music models, the 4B LM) the first time they are needed."""
+    from huggingface_hub import snapshot_download
+    with _dl_lock:
+        for name in names:
+            if name in MAIN_PARTS or (store.ACE_CHECKPOINTS / name / "config.json").exists():
+                continue
+            _step(job, f"Downloading {name} (once, kept on the volume)...")
+            snapshot_download(f"ACE-Step/{name}", local_dir=str(store.ACE_CHECKPOINTS / name))
 
 
 def wait_models(job: dict) -> None:

@@ -57,7 +57,7 @@ def update(pid: str, **kw) -> dict:
 def create(name: str) -> dict:
     pid = uuid.uuid4().hex[:12]
     p = {"id": pid, "name": (name or "Untitled").strip()[:80] or "Untitled", "user": USER,
-         "created": time.time(), "status": "new", "mode": "under", "music_db": -8.0, "takes": 2,
+         "created": time.time(), "status": "new", "mode": "under", "quality": "", "music_db": -8.0, "takes": 2,
          "note": "", "script_text": "", "shots": [], "sections": [], "reads": [], "plan": {}, "cues": [],
          "joins": [], "outputs": {}, "error": ""}
     (PROJECTS / pid).mkdir(parents=True, exist_ok=True)
