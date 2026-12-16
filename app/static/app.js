@@ -14,6 +14,22 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error((d && d.detail) || `${r.status} ${r.statusText}`);
   return d;
 }
+// a form POST that reports upload progress (fetch cannot)
+function upload(path, fd, onPct) {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", path);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) onPct(Math.round(e.loaded * 100 / e.total)); };
+    x.onload = () => {
+      let d = null;
+      try { d = JSON.parse(x.responseText); } catch { /* not json */ }
+      if (x.status >= 200 && x.status < 300) ok(d);
+      else fail(new Error((d && d.detail) || `${x.status} ${x.statusText || "upload failed"}`));
+    };
+    x.onerror = () => fail(new Error("the upload was cut off (connection dropped or timed out); try again"));
+    x.send(fd);
+  });
+}
 const send = (path, method, body) => api(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 function show(view) {
@@ -44,7 +60,7 @@ async function loadList() {
 // ------------------------------------------------------------------ new score
 async function newScore() {
   cur = null; loadList(); show("newView");
-  $("#newMsg").textContent = "";
+  $("#newMsg").textContent = ""; $("#quality").value = defaultQuality;
   const { renders } = await api("/api/renders");
   $("#renderSel").innerHTML = renders.map((r) =>
     `<option value="${esc(r.path)}">${esc(r.name)} (${(r.size / 1e6).toFixed(0)} MB, ${new Date(r.mtime * 1000).toLocaleString()})</option>`).join("")
@@ -53,7 +69,7 @@ async function newScore() {
 for (const b of document.querySelectorAll(".tab")) b.onclick = () => {
   src = b.dataset.src;
   for (const x of document.querySelectorAll(".tab")) x.classList.toggle("on", x === b);
-  $("#srcRender").hidden = src !== "render"; $("#srcUpload").hidden = src !== "upload";
+  $("#srcRender").hidden = src !== "render"; $("#srcUpload").hidden = src !== "upload"; $("#srcZip").hidden = src !== "zip";
 };
 $("#newBtn").onclick = newScore;
 $("#startBtn").onclick = async () => {
@@ -61,19 +77,26 @@ $("#startBtn").onclick = async () => {
   fd.append("name", $("#pname").value); fd.append("note", $("#note").value);
   fd.append("mode", $("#mode").value); fd.append("takes", $("#takes").value); fd.append("quality", $("#quality").value);
   fd.append("sound_design", $("#sdOn").checked ? "1" : "0");
-  fd.append("new_voices", $("#vNew").checked && src === "render" ? "1" : "0");
+  fd.append("new_voices", $("#vNew").checked && src !== "upload" ? "1" : "0");
   if (src === "render") {
     if (!$("#renderSel").value) return ($("#newMsg").textContent = "Pick a render first.");
     fd.append("render", $("#renderSel").value);
+  } else if (src === "zip") {
+    const f = $("#zipFile").files[0];
+    if (!f) return ($("#newMsg").textContent = "Choose a render .zip first.");
+    if (!/\.zip$/i.test(f.name)) return ($("#newMsg").textContent = "That is not a .zip file.");
+    fd.append("render_zip", f);
   } else {
     const f = $("#videoFile").files[0];
     if (!f) return ($("#newMsg").textContent = "Choose a video file first.");
     fd.append("video", f); fd.append("script", $("#scriptText").value);
   }
   $("#startBtn").disabled = true;
-  $("#newMsg").textContent = src === "upload" ? "Uploading..." : "Opening the render...";
+  $("#newMsg").textContent = src === "render" ? "Opening the render..." : "Uploading...";
   try {
-    const d = await api("/api/projects", { method: "POST", body: fd });
+    const d = await upload("/api/projects", fd, (pct) => {
+      $("#newMsg").textContent = pct < 100 ? `Uploading... ${pct}%` : (src === "render" ? "Opening the render..." : "Unpacking...");
+    });
     await openProject(d.project.id);
   } catch (e) { $("#newMsg").textContent = e.message; }
   $("#startBtn").disabled = false;

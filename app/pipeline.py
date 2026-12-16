@@ -330,7 +330,7 @@ def speak(job: dict, p: dict, rebuild: bool = False) -> None:
     _step(job, "Reading the lines...", 0, 100)
     dlg = ensure_dialogue(job, p)
     if rebuild or not v["lines"]:
-        zp = voices.find_zip(store.RENDERS, p.get("render", ""))
+        zp = voices.find_zip(store.RENDERS, p.get("render", ""), d)
         if not zp:
             raise RuntimeError("voices need a Render Studio render: its shot prompts have the lines")
         info = voices.read_zip(zp, d)

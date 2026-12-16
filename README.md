@@ -1,6 +1,7 @@
 # Score Studio (Runpod pod)
 
-Music for your films. Pick a Render Studio render from the network volume (or upload a video):
+Music for your films. Pick a Render Studio render from the network volume, upload a render's .zip (it then works exactly like a
+picked render), or upload a video:
 
 1. **Watch.** Qwen2.5-VL-7B looks at the film section by section, about one frame a second. Sections are the
    render's shots (exact lengths from the shot clips, with each shot's prompt as context), or scene cuts for
@@ -77,7 +78,8 @@ It's started from the Pods page (broker job `score-studio`, spec gpu-24). The br
 - **Qwen weights:** `/workspace/models/qwen2_5_vl` (shared with Render Studio's shot describer).
 - **ACE-Step weights:** `/workspace/score-studio/ace/checkpoints` (about 9.5 GB). Both download once when the pod starts.
 - **Projects:** `/workspace/score-studio/users/<login>/<id>/`. They survive the pod.
-- **Renders:** read from `/workspace/renders/*/*.zip`.
+- **Renders:** read from `/workspace/renders/*/*.zip`. An uploaded render zip is kept in its project as `render.zip`
+  (voices read the lines and voice slots from it again).
 - **Stable Audio Open:** `/workspace/score-studio/sao`. **Demucs:** `/workspace/score-studio/torch`.
 - **IndexTTS-2 weights:** `/workspace/models/index-tts/checkpoints_2` (shared with MiniMax Studio, about 11 GB), plus
   its helper models in `/workspace/hf`.

@@ -40,7 +40,13 @@ def cfg(p: dict) -> dict:
 
 
 # ------------------------------------------------------------------ the render zip
-def find_zip(renders: Path, name: str) -> Path | None:
+OWN_ZIP = "render.zip"          # an uploaded render zip, kept in the project folder
+
+
+def find_zip(renders: Path, name: str, d: Path | None = None) -> Path | None:
+    """The project's own uploaded zip first, else the render of that name on the volume."""
+    if d is not None and (d / OWN_ZIP).is_file():
+        return d / OWN_ZIP
     if not name:
         return None
     hits = sorted(renders.glob(f"*/{name}"))

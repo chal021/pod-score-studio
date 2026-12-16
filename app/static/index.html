@@ -22,7 +22,13 @@
       <h2>New score</h2>
       <div class="tabs">
         <button data-src="render" class="tab on">A Render Studio render</button>
+        <button data-src="zip" class="tab">Upload a render .zip</button>
         <button data-src="upload" class="tab">Upload a video</button>
+      </div>
+      <div id="srcZip" hidden>
+        <input type="file" id="zipFile" accept=".zip,application/zip">
+        <p class="hint">The zip Render Studio downloads (final.mp4, shots/, references/). Works the same as picking a
+          render: shot times, lines and voice slots all come from it. Big zips upload slowly through the pod link.</p>
       </div>
       <div id="srcRender">
         <p class="hint">Your renders on the network volume. Its shot lengths and prompts are used too.</p>
@@ -42,7 +48,7 @@
         <label>Sound <select id="mode">
           <option value="under">Music under the video's own sound</option>
           <option value="replace">Music only (replace the sound)</option></select></label>
-        <label>Quality <select id="quality"><option value="fast">Fast (2B turbo)</option><option value="high">High (XL turbo + 4B planner)</option><option value="best">Best (XL sft, 50 steps + 4B planner)</option></select></label>
+        <label>Quality <select id="quality"><option value="fast">Fast (2B turbo)</option><option value="high" selected>High (XL turbo + 4B planner)</option><option value="best">Best (XL sft, 50 steps + 4B planner)</option></select></label>
         <label>Takes per cue <select id="takes"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
       </div>
       <label class="chk"><input type="checkbox" id="sdOn" checked> Sound design: keep the dialogue, add ambience and sound effects

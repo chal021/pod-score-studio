@@ -106,19 +106,49 @@ def renders():
     return {"renders": media.list_render_zips(store.RENDERS)}
 
 
+async def _save_upload(up: UploadFile, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    size = 0
+    with open(dest, "wb") as out:
+        while chunk := await up.read(8 << 20):
+            size += len(chunk)
+            if size > MAX_UPLOAD:
+                raise HTTPException(413, "the file is larger than 4 GB")
+            out.write(chunk)
+
+
 @app.post("/api/projects")
 async def new_project(name: str = Form(""), note: str = Form(""), script: str = Form(""),
                       mode: str = Form("under"), takes: int = Form(2), render: str = Form(""),
                       quality: str = Form(""), sound_design: str = Form("1"), new_voices: str = Form("0"),
-                      video: UploadFile | None = File(None), script_file: UploadFile | None = File(None)):
-    if not video and not render:
-        raise HTTPException(400, "choose a video file or a Render Studio render")
+                      video: UploadFile | None = File(None), script_file: UploadFile | None = File(None),
+                      render_zip: UploadFile | None = File(None)):
+    if render_zip is not None and not render_zip.filename:
+        render_zip = None
+    if not video and not render and not render_zip:
+        raise HTTPException(400, "choose a video file, a Render Studio render or a render .zip")
     if script_file is not None and script_file.filename:
         script = (await script_file.read(2_000_000)).decode("utf-8", "replace")
-    p = store.create(name or (Path(video.filename).stem if video and video.filename else Path(render).stem))
+    upname = (render_zip.filename if render_zip else video.filename if video else "") or ""
+    p = store.create(name or Path(upname or render).stem)
     d = store.PROJECTS / p["id"]
     try:
-        if render:
+        if render_zip:
+            # kept in the project: voices read the lines and voice slots from it again later
+            if Path(upname).suffix.lower() != ".zip":
+                raise HTTPException(400, "that is not a .zip file; upload the zip Render Studio gives you")
+            d.mkdir(parents=True, exist_ok=True)
+            await _save_upload(render_zip, d / voices.OWN_ZIP)
+            try:
+                zipfile.ZipFile(d / voices.OWN_ZIP).close()
+            except zipfile.BadZipFile:
+                raise HTTPException(400, "that zip is damaged or incomplete; try the upload again")
+            try:
+                info = media.open_render_zip(d / voices.OWN_ZIP, d)
+            except ValueError:
+                raise HTTPException(400, "that zip is not a Render Studio render (it has no final.mp4)")
+            p.update(source="source.mp4", render=Path(upname).name, render_zip=voices.OWN_ZIP, shots=info["shots"])
+        elif render:
             zp = Path(render).resolve()
             if store.RENDERS.resolve() not in zp.parents or zp.suffix != ".zip" or not zp.is_file():
                 raise HTTPException(400, "that render was not found")
@@ -128,13 +158,8 @@ async def new_project(name: str = Form(""), note: str = Form(""), script: str = 
             ext = Path(video.filename or "video.mp4").suffix.lower()
             if ext not in VIDEO_EXT:
                 raise HTTPException(400, f"not a video file ({ext}); use mp4, mov, webm or mkv")
-            dest, size = d / f"source{ext}", 0
-            with open(dest, "wb") as out:
-                while chunk := await video.read(8 << 20):
-                    size += len(chunk)
-                    if size > MAX_UPLOAD:
-                        raise HTTPException(413, "the video is larger than 4 GB")
-                    out.write(chunk)
+            dest = d / f"source{ext}"
+            await _save_upload(video, dest)
             p["source"] = dest.name
         p["video"] = media.probe(d / p["source"])
     except HTTPException:
