@@ -1,0 +1,21 @@
+# Score Studio: top-level Python packages (torch, torchvision, torchaudio come from the base image).
+# requirements.lock is the full pinned set, resolved on a pod and vendored by build.sh.
+fastapi
+uvicorn[standard]
+python-multipart
+huggingface_hub<1.0
+numpy
+soundfile
+pillow
+# Qwen2.5-VL (same transformers line as Render Studio's describer; ACE-Step needs <4.58)
+transformers==4.57.6
+accelerate
+# ACE-Step 1.5 inference
+diffusers>=0.37.0
+einops
+vector-quantize-pytorch
+loguru
+scipy
+pyyaml
+toml
+peft

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Score Studio</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>🎼 Score Studio</h1>
+  <span id="status" class="pill">…</span>
+</header>
+<div id="wrap">
+  <aside>
+    <button id="newBtn" class="primary wide">＋ New score</button>
+    <div id="plist"></div>
+  </aside>
+  <main>
+    <!-- new score -->
+    <section id="newView" hidden>
+      <h2>New score</h2>
+      <div class="tabs">
+        <button data-src="render" class="tab on">A Render Studio render</button>
+        <button data-src="upload" class="tab">Upload a video</button>
+      </div>
+      <div id="srcRender">
+        <p class="hint">Your renders on the network volume. Its shot lengths and prompts are used too.</p>
+        <select id="renderSel" size="8"></select>
+      </div>
+      <div id="srcUpload" hidden>
+        <input type="file" id="videoFile" accept="video/*">
+        <p class="hint">MP4, MOV, WebM or MKV, at least 10 seconds. Big files upload slowly through the pod link:
+          a render from the volume is faster.</p>
+        <label>Script (optional: Render Studio format gives exact shot times)
+          <textarea id="scriptText" rows="4" placeholder="Paste the script, or leave empty"></textarea></label>
+      </div>
+      <label>Name <input id="pname" placeholder="from the file name"></label>
+      <label>Director's note (optional)
+        <textarea id="note" rows="2" placeholder="e.g. gothic horror, slow build, no drums until the chase"></textarea></label>
+      <div class="row">
+        <label>Sound <select id="mode">
+          <option value="under">Music under the video's own sound</option>
+          <option value="replace">Music only (replace the sound)</option></select></label>
+        <label>Takes per cue <select id="takes"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
+      </div>
+      <button id="startBtn" class="primary">Watch and score it</button>
+      <span id="newMsg" class="msg"></span>
+    </section>
+
+    <!-- a project -->
+    <section id="projView" hidden>
+      <div class="titlebar">
+        <h2 id="ptitle"></h2>
+        <span id="pinfo" class="hint"></span>
+      </div>
+      <div id="jobBox" hidden>
+        <div class="bar"><div id="jobBar"></div></div>
+        <div id="jobStep" class="hint"></div>
+      </div>
+      <div id="errBox" class="err" hidden></div>
+      <div class="player">
+        <video id="player" controls preload="metadata"></video>
+        <div id="timeline"></div>
+      </div>
+      <div class="row controls">
+        <label>Sound <select id="pmode">
+          <option value="under">Music under the video's sound</option>
+          <option value="replace">Music only</option></select></label>
+        <label>Music level <input type="range" id="pdb" min="-30" max="6" step="1"> <span id="pdbv"></span> dB</label>
+        <button id="remixBtn">Remix</button>
+        <span class="grow"></span>
+        <a id="dlZip" class="btn">⬇ Zip</a>
+        <a id="dlScore" class="btn">⬇ Score WAV</a>
+        <a id="dlSheet" class="btn">⬇ Cue sheet</a>
+      </div>
+      <div class="plan">
+        <h3>The score</h3>
+        <div class="row">
+          <label class="grow">Style <input id="plStyle"></label>
+          <label class="grow">Instruments <input id="plInst"></label>
+          <label>Key <input id="plKey" size="9"></label>
+        </div>
+        <div class="row">
+          <button id="planSave">Save</button>
+          <button id="recomposeBtn">Compose all cues again</button>
+          <button id="rereadBtn">Watch the film again</button>
+          <span class="grow"></span>
+          <button id="delBtn" class="danger">Delete project…</button>
+        </div>
+      </div>
+      <h3>Cues</h3>
+      <div id="cues"></div>
+      <details id="readsBox">
+        <summary>What Qwen saw</summary>
+        <div id="reads"></div>
+      </details>
+    </section>
+
+    <section id="emptyView">
+      <h2>Music for your film</h2>
+      <p>Pick a render or upload a video. Qwen2.5-VL watches it and writes a cue sheet (where the mood changes,
+        how intense each part is, the sudden moments), then ACE-Step 1.5 composes each cue at its exact length
+        and blends the joins. Change any cue and compose it again.</p>
+    </section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>
