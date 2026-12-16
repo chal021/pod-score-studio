@@ -18,6 +18,7 @@ USER = re.sub(r"[^A-Za-z0-9_.-]", "_", os.environ.get("STUDIO_USER", "shared")) 
 PROJECTS = ROOT / "users" / USER
 RENDERS = Path(os.environ.get("RENDERS_DIR", str(VOLUME / "renders")))
 ACE_CHECKPOINTS = Path(os.environ.get("ACE_CHECKPOINTS", str(ROOT / "ace" / "checkpoints")))
+SAO_WEIGHTS = Path(os.environ.get("SAO_WEIGHTS", str(ROOT / "sao")))   # Stable Audio Open 1.0 (gated: HF_TOKEN)
 QWEN_WEIGHTS = Path(os.environ.get("QWEN_WEIGHTS", str(VOLUME / "models" / "qwen2_5_vl" if HAS_VOLUME
                                                        else ROOT / "qwen2_5_vl")))
 _lock = threading.Lock()
@@ -59,7 +60,8 @@ def create(name: str) -> dict:
     p = {"id": pid, "name": (name or "Untitled").strip()[:80] or "Untitled", "user": USER,
          "created": time.time(), "status": "new", "mode": "under", "quality": "", "music_db": -8.0, "takes": 2,
          "note": "", "script_text": "", "shots": [], "sections": [], "reads": [], "plan": {}, "cues": [],
-         "joins": [], "outputs": {}, "error": ""}
+         "joins": [], "outputs": {}, "error": "",
+         "sound": {"enabled": False}, "voices": {"enabled": False}}
     (PROJECTS / pid).mkdir(parents=True, exist_ok=True)
     return save(p)
 

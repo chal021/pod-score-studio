@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.background import BackgroundTask
 
-from . import idle, media, pipeline, sheet, store
+from . import idle, media, pipeline, sheet, sound, store, voices
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
 log = logging.getLogger("score")
@@ -109,7 +109,7 @@ def renders():
 @app.post("/api/projects")
 async def new_project(name: str = Form(""), note: str = Form(""), script: str = Form(""),
                       mode: str = Form("under"), takes: int = Form(2), render: str = Form(""),
-                      quality: str = Form(""),
+                      quality: str = Form(""), sound_design: str = Form("1"), new_voices: str = Form("0"),
                       video: UploadFile | None = File(None), script_file: UploadFile | None = File(None)):
     if not video and not render:
         raise HTTPException(400, "choose a video file or a Render Studio render")
@@ -150,6 +150,8 @@ async def new_project(name: str = Form(""), note: str = Form(""), script: str = 
              mode="replace" if mode == "replace" or not p["video"]["has_audio"] else "under")
     p["music_db"] = 0.0 if p["mode"] == "replace" else -8.0
     p["quality"] = quality if quality in pipeline.QUALITY else pipeline.DEFAULT_QUALITY
+    p["sound"] = sound.new_cfg(sound_design == "1")
+    p["voices"] = {"enabled": new_voices == "1" and bool(p.get("render"))}
     store.save(p)
     j = _submit(p["id"], "score")
     return {"project": p, "job": j}
@@ -175,6 +177,17 @@ async def patch_project(pid: str, request: Request):
         p["mode"] = body["mode"]
     if "music_db" in body:
         p["music_db"] = max(-30.0, min(6.0, float(body["music_db"])))
+    if isinstance(body.get("voices"), dict) and isinstance(body["voices"].get("enabled"), bool):
+        voices.cfg(p)["enabled"] = body["voices"]["enabled"]
+    if isinstance(body.get("sound"), dict):
+        b, sc = body["sound"], sound.cfg(p)
+        if isinstance(b.get("enabled"), bool):
+            sc["enabled"] = b["enabled"]
+        if b.get("keep") in sound.KEEP:
+            sc["keep"] = b["keep"]
+        for k, v in (b.get("levels") or {}).items():
+            if k in sound.LEVELS:
+                sc["levels"][k] = max(-40.0, min(12.0, float(v)))
     plan = p.setdefault("plan", {})
     changed_plan = False
     for k in ("style", "instruments"):
@@ -216,16 +229,128 @@ async def patch_cue(pid: str, cid: int, request: Request):
     return {"project": store.save(p)}
 
 
+def _sound_item(p: dict, iid: str) -> tuple[dict, dict]:
+    sc = sound.cfg(p)
+    kind, num = iid[:1], iid[1:]
+    lst = sc["beds"] if kind == "b" else sc["spots"] if kind == "s" else None
+    x = next((x for x in lst or [] if str(x["id"]) == num), None)
+    if not x:
+        raise HTTPException(404, "no such sound")
+    return sc, x
+
+
+@app.patch("/api/projects/{pid}/sound/{iid}")
+async def patch_sound(pid: str, iid: str, request: Request):
+    """Edit an ambience bed (b<id>: text, db) or an effect (s<id>: text, db, t, seconds, on)."""
+    body = await request.json()
+    p = _p(pid)
+    sc, x = _sound_item(p, iid)
+    if isinstance(body.get("text"), str) and body["text"].strip():
+        x["text"] = body["text"].strip()[:160]
+    if "db" in body:
+        x["db"] = max(-30.0, min(12.0, float(body["db"])))
+    if iid[0] == "s":
+        dur = (p.get("video") or {}).get("duration") or 1e9
+        if "t" in body:
+            x["t"] = round(max(0.0, min(dur, float(body["t"]))), 2)
+        if "seconds" in body:
+            x["seconds"] = round(max(0.5, min(9.0, float(body["seconds"]))), 1)
+        if isinstance(body.get("on"), bool):
+            x["on"] = body["on"]
+        sc["spots"].sort(key=lambda y: y["t"])
+    return {"project": store.save(p)}
+
+
+@app.post("/api/projects/{pid}/sound/spots")
+async def add_spot(pid: str, request: Request):
+    body = await request.json()
+    p = _p(pid)
+    sc = sound.cfg(p)
+    text = str(body.get("text") or "").strip()[:160]
+    if not text:
+        raise HTTPException(400, "describe the sound")
+    dur = (p.get("video") or {}).get("duration") or 1e9
+    sc["spots"].append({"id": sound.next_spot_id(sc), "t": round(max(0.0, min(dur, float(body.get("t") or 0))), 2),
+                        "text": text, "seconds": round(max(0.5, min(9.0, float(body.get("seconds") or 2))), 1),
+                        "seed": 0, "db": 0.0, "on": True, "file": ""})
+    sc["spots"].sort(key=lambda y: y["t"])
+    return {"project": store.save(p)}
+
+
+@app.delete("/api/projects/{pid}/sound/{iid}")
+def delete_spot(pid: str, iid: str):
+    p = _p(pid)
+    if not iid.startswith("s"):
+        raise HTTPException(400, "only effects can be removed")
+    sc, x = _sound_item(p, iid)
+    sc["spots"].remove(x)
+    return {"project": store.save(p)}
+
+
+@app.patch("/api/projects/{pid}/voices/lines/{lid}")
+async def patch_line(pid: str, lid: int, request: Request):
+    """Edit a dialogue line: text, how (delivery), speaker, start/end (its window), db, on."""
+    body = await request.json()
+    p = _p(pid)
+    v = voices.cfg(p)
+    ln = next((x for x in v["lines"] if x["id"] == lid), None)
+    if not ln:
+        raise HTTPException(404, "no such line")
+    if isinstance(body.get("text"), str) and body["text"].strip():
+        ln["text"] = " ".join(body["text"].split())[:400]
+    if isinstance(body.get("how"), str):
+        ln["how"] = body["how"].strip()[:160]
+    if isinstance(body.get("speaker"), str):
+        ln["speaker"] = body["speaker"].strip()[:60]
+    dur = (p.get("video") or {}).get("duration") or 1e9
+    if "start" in body:
+        ln["start"] = round(max(0.0, min(dur, float(body["start"]))), 2)
+    if "end" in body:
+        ln["end"] = round(max(ln["start"] + 0.3, min(dur, float(body["end"]))), 2)
+    if "db" in body:
+        ln["db"] = max(-30.0, min(12.0, float(body["db"])))
+    if isinstance(body.get("on"), bool):
+        ln["on"] = body["on"]
+    return {"project": store.save(p)}
+
+
+@app.post("/api/projects/{pid}/voices/cast/{name}")
+async def set_voice(pid: str, name: str, voice: UploadFile = File(...)):
+    """Use an uploaded clip (3-15 s of clean speech) as a character's voice."""
+    p = _p(pid)
+    v = voices.cfg(p)
+    if name not in v["cast"]:
+        raise HTTPException(404, "no such speaker")
+    d = store.pdir(pid)
+    ext = Path(voice.filename or "voice.wav").suffix.lower()
+    if ext not in voices.AUDIO_EXT:
+        raise HTTPException(400, "use a WAV, MP3, FLAC, M4A or OGG file")
+    raw = d / "voices" / f"upload_{voices._slug(name)}{ext}"
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    raw.write_bytes(await voice.read(30_000_000))
+    ref = d / "voices" / f"ref_{voices._slug(name)}.wav"
+    try:
+        media.run([media.FFMPEG, "-v", "error", "-y", "-i", str(raw), "-t", "15", "-ac", "1", "-ar", "24000", str(ref)])
+    except Exception as e:                      # noqa: BLE001
+        raise HTTPException(400, f"could not read that audio: {e}")
+    v["cast"][name] = {"source": "custom", "ref": str(ref.relative_to(d)), "from": voice.filename or raw.name}
+    return {"project": store.save(p)}
+
+
 @app.post("/api/projects/{pid}/run")
 async def run(pid: str, request: Request):
     """kind: score (continue), reread (watch again + new cues), recompose (all cues), regen (some cues),
-    takes (re-join after choosing takes), remix (levels/mode only, fast)."""
+    takes (re-join after choosing takes), remix (levels/mode only, fast), sound (make missing sounds + mix),
+    redesign (spot the sound again from the reads), sound_regen (new versions of items ["b1", "s3"]),
+    voices (speak missing lines + mix), revoice (read the lines from the script again), voice_regen (["l2"])."""
     body = await request.json()
     _p(pid)
     kind = body.get("kind")
-    if kind not in ("score", "reread", "recompose", "regen", "takes", "remix"):
+    if kind not in ("score", "reread", "recompose", "regen", "takes", "remix", "sound", "redesign", "sound_regen",
+                    "voices", "revoice", "voice_regen"):
         raise HTTPException(400, "unknown action")
-    return {"job": _submit(pid, kind, cues=[int(x) for x in body.get("cues", [])])}
+    return {"job": _submit(pid, kind, cues=[int(x) for x in body.get("cues", [])],
+                           items=[str(x)[:8] for x in body.get("items", [])])}
 
 
 @app.delete("/api/projects/{pid}")
@@ -244,7 +369,9 @@ def project_file(pid: str, name: str):
     d = store.pdir(pid) if _p(pid) else None
     f = (d / name).resolve()
     allowed = f.parent == d.resolve() and (f.name.startswith("source.") or f.name in (
-        "final.mp4", "score.wav", "cue_sheet.txt")) or (f.parent == (d / "cues").resolve() and f.suffix == ".wav")
+        "final.mp4", "score.wav", "cue_sheet.txt")) or (f.suffix == ".wav" and f.parent in (
+        (d / "cues").resolve(), (d / "sound").resolve(), (d / "sound" / "beds").resolve(), (d / "sound" / "fx").resolve(),
+        (d / "voices").resolve(), (d / "voices" / "lines").resolve()))
     if not allowed or not f.is_file():
         raise HTTPException(404, "not found")
     return FileResponse(f, filename=f.name if f.suffix != ".mp4" else None)
@@ -264,6 +391,11 @@ def download(pid: str):
             takes = c.get("takes") or []
             if takes:
                 zf.write(d / "cues" / takes[c.get("take", 0)], arcname=f"cues/cue{c['id']:02d}.wav")
+        for name in ("dialogue.wav", "ambience.wav", "effects.wav"):
+            if sound.cfg(p)["enabled"] and (d / "sound" / name).exists():
+                zf.write(d / "sound" / name, arcname=f"stems/{name}")
+        if voices.cfg(p)["enabled"] and (d / "voices" / "voices.wav").exists():
+            zf.write(d / "voices" / "voices.wav", arcname="stems/voices.wav")
         zf.write(d / "project.json", arcname="project.json")
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in p["name"])[:60] or "score"
     return FileResponse(tmp.name, filename=f"{safe}_score.zip", media_type="application/zip",

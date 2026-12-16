@@ -1,4 +1,5 @@
-# Score Studio: music for your films (Qwen2.5-VL-7B watches, ACE-Step 1.5 composes) for Runpod.
+# Score Studio: music, sound design and voices for your films (Qwen2.5-VL-7B watches, ACE-Step 1.5 composes,
+# Demucs + Stable Audio Open design the sound, IndexTTS-2 speaks the script's lines) for Runpod.
 # COPY-only on top of the official PyTorch image, so it builds on the Jetson (arm64) without emulation:
 # ./build.sh vendors the x86_64 Python wheels into build/deps, checks out ACE-Step at a pinned commit
 # into build/acestep and fetches Tailscale first. ffmpeg/ffprobe are static builds copied from an image.
@@ -12,6 +13,8 @@ LABEL org.opencontainers.image.title="score-studio" \
 COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 COPY build/deps /opt/deps
 COPY build/acestep /opt/acestep
+COPY build/deps-tts /opt/deps-tts
+COPY build/index-tts /opt/index-tts
 COPY build/tailscale/tailscale build/tailscale/tailscaled /usr/local/bin/
 COPY --chmod=755 pod-tools /opt/pod-tools
 COPY --chmod=755 start.sh /usr/local/bin/start.sh
@@ -19,6 +22,7 @@ COPY app /opt/score-studio/app
 COPY workers /opt/score-studio/workers
 ENV PYTHONPATH=/opt/deps:/opt/acestep \
     WORKER_PYTHONPATH=/opt/deps:/opt/acestep \
+    TTS_PYTHONPATH=/opt/deps-tts:/opt/index-tts \
     PYTHONUNBUFFERED=1 \
     HF_HUB_DISABLE_TELEMETRY=1 \
     TOKENIZERS_PARALLELISM=false \

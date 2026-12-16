@@ -60,6 +60,8 @@ $("#startBtn").onclick = async () => {
   const fd = new FormData();
   fd.append("name", $("#pname").value); fd.append("note", $("#note").value);
   fd.append("mode", $("#mode").value); fd.append("takes", $("#takes").value); fd.append("quality", $("#quality").value);
+  fd.append("sound_design", $("#sdOn").checked ? "1" : "0");
+  fd.append("new_voices", $("#vNew").checked && src === "render" ? "1" : "0");
   if (src === "render") {
     if (!$("#renderSel").value) return ($("#newMsg").textContent = "Pick a render first.");
     fd.append("render", $("#renderSel").value);
@@ -104,8 +106,8 @@ function render(job) {
   }
   $("#dlZip").href = `/api/projects/${p.id}/download`; $("#dlZip").hidden = !has;
   const running = job && ["queued", "running"].includes(job.status);
-  for (const b of ["#remixBtn", "#recomposeBtn", "#rereadBtn", "#planSave", "#delBtn"]) $(b).disabled = running;
-  renderTimeline(); renderCues(running); renderReads();
+  for (const b of ["#remixBtn", "#recomposeBtn", "#rereadBtn", "#planSave", "#delBtn", "#sdSave", "#sdMake", "#sdRespot", "#addSpot", "#vMake", "#vReread"]) $(b).disabled = running;
+  renderTimeline(); renderCues(running); renderReads(); renderSound(running); renderVoices(running);
 }
 
 const COLORS = ["#6aa6ff", "#f0b45a", "#7ad49a", "#d98be8", "#ff8f7a", "#5fd0d0", "#c9c96b"];
@@ -113,6 +115,8 @@ function renderTimeline() {
   const p = cur, dur = (p.video || {}).duration || 1;
   let h = (p.cues || []).map((c, i) => `<div class="seg" style="left:${100 * c.start / dur}%;width:${100 * (c.end - c.start) / dur}%;background:${COLORS[i % COLORS.length]}" title="Cue ${c.id}: ${esc(c.mood)}">${c.id} ${esc(c.mood)}</div>`).join("");
   for (const r of p.reads || []) for (const x of r.hits || []) h += `<div class="hit" style="left:${100 * x.t / dur}%" title="${esc(x.what)}"></div>`;
+  const sd = p.sound || {};
+  if (sd.enabled) for (const x of sd.spots || []) if (x.on !== false) h += `<div class="spot" style="left:${100 * x.t / dur}%" title="${esc(x.text)}"></div>`;
   $("#timeline").innerHTML = h + '<div class="now" id="now"></div>';
 }
 $("#timeline").onclick = (e) => {
@@ -164,12 +168,139 @@ function renderCues(running) {
 
 function renderReads() {
   $("#reads").innerHTML = (cur.reads || []).map((r) => `<div><b>${ts(r.start)}–${ts(r.end)}</b> · ${esc(r.mood)} · intensity ${r.intensity} · ${esc(r.pace)}<br>
-    ${esc(r.summary)}${(r.hits || []).map((h) => `<br><span class="hint">⚡ ${ts(h.t)} ${esc(h.what)}</span>`).join("")}</div>`).join("");
+    ${esc(r.summary)}${(r.hits || []).map((h) => `<br><span class="hint">⚡ ${ts(h.t)} ${esc(h.what)}</span>`).join("")}${r.ambience ? `<br><span class="hint">🔊 ${esc(r.ambience)}</span>` : ""}${(r.sounds || []).map((x) => `<br><span class="hint">♪ ${ts(x.t)} ${esc(x.what)}</span>`).join("")}</div>`).join("");
 }
 
-async function run(kind, cues = []) {
+// ------------------------------------------------------------------ sound design
+const LV = ["dialogue", "ambience", "effects"];
+function soundBody() {
+  const levels = {};
+  for (const k of LV) levels[k] = +$("#lv_" + k).value;
+  return { enabled: $("#sdEnabled").checked, keep: $("#sdKeep").value, levels };
+}
+function renderSound(running) {
+  const sd = cur.sound || {}, lv = sd.levels || {};
+  $("#sdEnabled").checked = !!sd.enabled; $("#sdKeep").value = sd.keep || "dialogue";
+  for (const k of LV) { const r = $("#lv_" + k); r.value = lv[k] ?? 0; r.nextElementSibling.textContent = r.value; r.oninput = () => { r.nextElementSibling.textContent = r.value; }; }
+  $("#pmodeL").hidden = !!sd.enabled;
+  $("#sdBody").hidden = !sd.enabled;
+  const errs = [...(sd.errors || []), ...(sd.notes || [])];
+  $("#sdErr").hidden = !errs.length; $("#sdErr").textContent = errs.join("\n");
+  const dis = running ? "disabled" : "";
+  const audio = (f) => f ? `<audio controls preload="none" src="/api/projects/${cur.id}/file/sound/${f}"></audio>` : '<span class="hint">not made yet</span>';
+  $("#beds").innerHTML = (sd.beds || []).map((b) => `<div class="snd" data-iid="b${b.id}">
+    <b data-seek="${b.start}">${ts(b.start)}–${ts(b.end)}</b>
+    <input class="s-text" value="${esc(b.text)}">
+    <label>dB <input class="s-db" type="number" min="-30" max="12" step="1" value="${b.db || 0}"></label>
+    ${audio(b.file)}
+    <button class="s-save" ${dis}>Save</button><button class="s-regen" ${dis}>New version</button></div>`).join("")
+    || '<p class="hint">Made after the film has been watched. Press "Make the sound".</p>';
+  $("#spots").innerHTML = (sd.spots || []).map((x) => `<div class="snd ${x.on === false ? "off" : ""}" data-iid="s${x.id}">
+    <input class="s-on" type="checkbox" ${x.on !== false ? "checked" : ""} title="use this effect">
+    <b data-seek="${x.t}">${ts(x.t)}</b>
+    <label>at <input class="s-t" type="number" step="0.1" min="0" value="${x.t}"> s</label>
+    <input class="s-text" value="${esc(x.text)}">
+    <label>len <input class="s-len" type="number" step="0.5" min="0.5" max="9" value="${x.seconds}"></label>
+    <label>dB <input class="s-db" type="number" min="-30" max="12" step="1" value="${x.db || 0}"></label>
+    ${audio(x.file)}
+    <button class="s-save" ${dis}>Save</button><button class="s-regen" ${dis}>New version</button><button class="s-del danger" ${dis} title="remove">✕</button></div>`).join("")
+    || '<p class="hint">No effects yet.</p>';
+  for (const el of document.querySelectorAll("#beds .snd, #spots .snd")) {
+    const iid = el.dataset.iid, q = (c) => el.querySelector(c);
+    const body = () => ({ text: q(".s-text").value, db: +q(".s-db").value,
+      ...(iid[0] === "s" ? { t: +q(".s-t").value, seconds: +q(".s-len").value, on: q(".s-on").checked } : {}) });
+    const save = async () => { cur = (await send(`/api/projects/${cur.id}/sound/${iid}`, "PATCH", body())).project; };
+    q("[data-seek]").onclick = () => { $("#player").currentTime = +q("[data-seek]").dataset.seek; $("#player").play(); };
+    q(".s-save").onclick = async () => { await save(); run("sound"); };
+    q(".s-regen").onclick = async () => { await save(); run("sound_regen", [], [iid]); };
+    if (q(".s-del")) q(".s-del").onclick = async () => { cur = (await api(`/api/projects/${cur.id}/sound/${iid}`, { method: "DELETE" })).project; run("sound"); };
+  }
+}
+$("#sdSave").onclick = async () => {
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { sound: soundBody(), music_db: +$("#pdb").value })).project;
+  run(cur.sound.enabled && !(cur.sound.beds || []).length ? "sound" : "remix");
+};
+$("#sdMake").onclick = async () => {
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { sound: { ...soundBody(), enabled: true } })).project;
+  run("sound");
+};
+$("#sdRespot").onclick = async () => {
+  if (!confirm("Spot the sound again from what Qwen saw? Your ambience and effect edits are replaced.")) return;
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { sound: { ...soundBody(), enabled: true } })).project;
+  run("redesign");
+};
+$("#addSpot").onclick = async () => {
+  const text = $("#newSpotText").value.trim();
+  if (!text) return;
   try {
-    const d = await send(`/api/projects/${cur.id}/run`, "POST", { kind, cues });
+    cur = (await send(`/api/projects/${cur.id}/sound/spots`, "POST", { text, t: $("#player").currentTime, seconds: +$("#newSpotLen").value })).project;
+    $("#newSpotText").value = "";
+    run("sound");
+  } catch (e) { alert(e.message); }
+};
+
+// ------------------------------------------------------------------ voices
+const SRC = { slot: "voice slot", clip: "from their lines in the video", custom: "uploaded", none: "no voice yet" };
+function renderVoices(running) {
+  const v = cur.voices || {}, dis = running ? "disabled" : "";
+  $("#voiceBox").hidden = !cur.render;
+  $("#vOn").checked = !!v.enabled; $("#vBody").hidden = !v.enabled;
+  const errs = [...(v.errors || []), ...(v.notes || [])];
+  $("#vErr").hidden = !errs.length; $("#vErr").textContent = errs.join("\n");
+  const names = Object.keys(v.cast || {});
+  $("#cast").innerHTML = names.map((n) => { const c = v.cast[n]; return `<div class="snd" data-name="${esc(n)}">
+    <b>${esc(n)}</b><span class="hint">${esc(SRC[c.source] || c.source)}${c.from ? ": " + esc(c.from) : ""}</span>
+    ${c.ref ? `<audio controls preload="none" src="/api/projects/${cur.id}/file/${c.ref}?v=${encodeURIComponent(c.from || "")}"></audio>` : ""}
+    <input type="file" class="c-file" accept="audio/*" style="width:auto"><button class="c-use" ${dis}>Use this voice</button></div>`; }).join("")
+    || '<p class="hint">Press "Make the voices": the lines and speakers are read from the render\'s shot prompts.</p>';
+  $("#lines").innerHTML = (v.lines || []).map((l) => `<div class="snd ${l.on === false ? "off" : ""}" data-lid="${l.id}">
+    <input class="l-on" type="checkbox" ${l.on !== false ? "checked" : ""} title="use this line">
+    <b data-seek="${l.start}">${ts(l.start)}</b>
+    <select class="l-who">${[...new Set([...names, l.speaker || "(unknown)"])].map((n) => `<option ${n === (l.speaker || "(unknown)") ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+    <input class="s-text l-text" value="${esc(l.text)}" title="what they say">
+    <input class="l-how" value="${esc(l.how || "")}" placeholder="delivery, e.g. whispering, afraid" style="width:200px">
+    <label>from <input class="l-a" type="number" step="0.1" value="${l.start}"></label>
+    <label>to <input class="l-b" type="number" step="0.1" value="${l.end}"></label>
+    <label>dB <input class="l-db" type="number" min="-30" max="12" step="1" value="${l.db || 0}"></label>
+    ${l.file ? `<audio controls preload="none" src="/api/projects/${cur.id}/file/voices/${l.file}"></audio>` : '<span class="hint">not made yet</span>'}
+    <button class="l-save" ${dis}>Save</button><button class="l-regen" ${dis}>New version</button></div>`).join("")
+    || "";
+  for (const el of document.querySelectorAll("#cast .snd")) {
+    el.querySelector(".c-use").onclick = async () => {
+      const f = el.querySelector(".c-file").files[0];
+      if (!f) return alert("Choose an audio file first (3-15 s of clean speech).");
+      const fd = new FormData(); fd.append("voice", f);
+      try {
+        cur = (await api(`/api/projects/${cur.id}/voices/cast/${encodeURIComponent(el.dataset.name)}`, { method: "POST", body: fd })).project;
+        run("voices");
+      } catch (e) { alert(e.message); }
+    };
+  }
+  for (const el of document.querySelectorAll("#lines .snd")) {
+    const lid = el.dataset.lid, q = (c) => el.querySelector(c);
+    const save = async () => {
+      const who = q(".l-who").value;
+      cur = (await send(`/api/projects/${cur.id}/voices/lines/${lid}`, "PATCH", { text: q(".l-text").value, how: q(".l-how").value,
+        speaker: who === "(unknown)" ? "" : who, start: +q(".l-a").value, end: +q(".l-b").value, db: +q(".l-db").value, on: q(".l-on").checked })).project;
+    };
+    q("[data-seek]").onclick = () => { $("#player").currentTime = +q("[data-seek]").dataset.seek; $("#player").play(); };
+    q(".l-save").onclick = async () => { await save(); run("voices"); };
+    q(".l-regen").onclick = async () => { await save(); run("voice_regen", [], ["l" + lid]); };
+  }
+}
+$("#vOn").onchange = async () => {
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { voices: { enabled: $("#vOn").checked } })).project;
+  if (cur.voices.enabled) run("voices"); else run("remix");
+};
+$("#vMake").onclick = async () => {
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { voices: { enabled: true } })).project;
+  run("voices");
+};
+$("#vReread").onclick = () => { if (confirm("Read the lines from the script again? Your line edits are replaced.")) run("revoice"); };
+
+async function run(kind, cues = [], items = []) {
+  try {
+    const d = await send(`/api/projects/${cur.id}/run`, "POST", { kind, cues, items });
     poll(d.job.id);
   } catch (e) { alert(e.message); }
 }
@@ -199,8 +330,8 @@ function poll(jid) {
 
 $("#pdb").oninput = () => { $("#pdbv").textContent = $("#pdb").value; };
 $("#remixBtn").onclick = async () => {
-  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { mode: $("#pmode").value, music_db: +$("#pdb").value })).project;
-  run("remix");
+  cur = (await send(`/api/projects/${cur.id}`, "PATCH", { mode: $("#pmode").value, music_db: +$("#pdb").value, sound: soundBody() })).project;
+  run(cur.sound.enabled && !(cur.sound.beds || []).length ? "sound" : "remix");
 };
 $("#planSave").onclick = async () => {
   cur = (await send(`/api/projects/${cur.id}`, "PATCH", { style: $("#plStyle").value, instruments: $("#plInst").value, key: $("#plKey").value, quality: $("#plQuality").value })).project;

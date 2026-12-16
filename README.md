@@ -19,6 +19,20 @@ Music for your films. Pick a Render Studio render from the network volume (or up
    - the music goes **under** the video's own sound, ducking when that sound is loud;
    - or it **replaces** the sound.
 
+4. **Sound design** (on by default). Demucs separates MiniMax's dialogue from its other sound. Qwen notes each shot's
+   background sound and the sounds things on screen make, and Stable Audio Open 1.0 makes the **ambience beds**
+   (neighbouring shots that sound alike share one, with crossfades) and the **effects**. The mix is the dialogue,
+   ambience, effects and music; the music, and more lightly the ambience, duck under the dialogue. Every bed and
+   effect can be edited, regenerated, moved or switched off, and you can add effects at the playhead.
+5. **Voices** (renders only, on by default). The script's `<d>[Language] words</d>` lines are spoken again by
+   IndexTTS-2, which replaces MiniMax's often garbled speech.
+   - **Lines:** each line's speaker is the character named before it ("Elara (S1) says to her friends:"), and the
+     words around it ("his voice barely above a whisper") steer the delivery.
+   - **Voices:** each character keeps one voice for the whole film: their Render Studio voice slot (an Audios/
+     reference whose `voice_for_subject` names them), else a clip of their own lines in the video, or one you upload.
+   - **Timing:** each line goes into the window where MiniMax's people talk in that shot, stretched or squeezed
+     0.8-1.25x to fit. A line that still runs longer than its window is flagged.
+
 **On the page:**
 - watch the result with a colored cue timeline (white lines are hit points);
 - change a cue's mood, intensity, BPM, join or text and compose just that cue again;
@@ -32,7 +46,9 @@ Music for your films. Pick a Render Studio render from the network volume (or up
 - the cue sheet;
 - a zip with everything, including each cue's WAV.
 
-Licences: Qwen2.5-VL-7B is Apache 2.0 and ACE-Step 1.5 is MIT. The project is experimental; check the licences again before any commercial use.
+Licences: Qwen2.5-VL-7B is Apache 2.0, ACE-Step 1.5 and Demucs are MIT, Stable Audio Open 1.0 is under the Stability
+AI Community Licence (gated on Hugging Face: the account behind `HF_TOKEN` must accept it), and IndexTTS-2's code is
+Apache 2.0 while its weights have bilibili's own model licence. The project is experimental; check the licences again before any commercial use.
 
 ## Runpod template `ScoreStudio` (b340ozaoj1, private)
 
@@ -62,6 +78,9 @@ It's started from the Pods page (broker job `score-studio`, spec gpu-24). The br
 - **ACE-Step weights:** `/workspace/score-studio/ace/checkpoints` (about 9.5 GB). Both download once when the pod starts.
 - **Projects:** `/workspace/score-studio/users/<login>/<id>/`. They survive the pod.
 - **Renders:** read from `/workspace/renders/*/*.zip`.
+- **Stable Audio Open:** `/workspace/score-studio/sao`. **Demucs:** `/workspace/score-studio/torch`.
+- **IndexTTS-2 weights:** `/workspace/models/index-tts/checkpoints_2` (shared with MiniMax Studio, about 11 GB), plus
+  its helper models in `/workspace/hf`.
 
 **Speed** (RTX PRO 4500, a 60 s render):
 - watching takes about 1 minute;
@@ -73,6 +92,9 @@ It's started from the Pods page (broker job `score-studio`, spec gpu-24). The br
 
 `./build.sh` does four things:
 - vendors `requirements.lock` (x86_64 wheels) into `build/deps`;
+- vendors `requirements-tts.lock` into `build/deps-tts`: IndexTTS-2's own packages, used only by the Voices worker
+  (it pins an older transformers). Six source-only, pure-Python packages are built into wheels first;
+- checks out IndexTTS-2 at a pinned commit into `build/index-tts`;
 - checks out ACE-Step at the pinned commit into `build/acestep`;
 - fetches Tailscale;
 - builds and pushes `chal021/score-studio:$(cat VERSION)`.
@@ -88,5 +110,5 @@ docker run -p 8090:8000 -v $PWD:/opt/ss -w /opt/ss -e SCORE_FAKE=1 -e SCORE_DIR=
 
 ## Next stages (planned)
 
-- **Stage 2:** keep MiniMax's dialogue (Demucs), plus ambience beds and spot effects (Stable Audio Open), plus a mixer.
-- **Stage 3:** synced foley (MMAudio).
+- Synced foley (MMAudio) for effects that follow the motion exactly.
+- Lip sync for the new voices.

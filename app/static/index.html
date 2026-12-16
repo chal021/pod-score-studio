@@ -45,6 +45,10 @@
         <label>Quality <select id="quality"><option value="fast">Fast (2B turbo)</option><option value="high">High (XL turbo + 4B planner)</option><option value="best">Best (XL sft, 50 steps + 4B planner)</option></select></label>
         <label>Takes per cue <select id="takes"><option>1</option><option selected>2</option><option>3</option><option>4</option></select></label>
       </div>
+      <label class="chk"><input type="checkbox" id="sdOn" checked> Sound design: keep the dialogue, add ambience and sound effects
+        (the "Sound" choice above then only applies if you turn it off later)</label>
+      <label class="chk"><input type="checkbox" id="vNew" checked> New voices: speak the script's lines again, one
+        voice per character (renders only; replaces MiniMax's garbled speech)</label>
       <button id="startBtn" class="primary">Watch and score it</button>
       <span id="newMsg" class="msg"></span>
     </section>
@@ -65,7 +69,7 @@
         <div id="timeline"></div>
       </div>
       <div class="row controls">
-        <label>Sound <select id="pmode">
+        <label id="pmodeL">Sound <select id="pmode">
           <option value="under">Music under the video's sound</option>
           <option value="replace">Music only</option></select></label>
         <label>Music level <input type="range" id="pdb" min="-30" max="6" step="1"> <span id="pdbv"></span> dB</label>
@@ -89,6 +93,50 @@
           <button id="rereadBtn">Watch the film again</button>
           <span class="grow"></span>
           <button id="delBtn" class="danger">Delete project…</button>
+        </div>
+      </div>
+      <div class="plan" id="soundBox">
+        <h3>Sound design</h3>
+        <div class="row controls">
+          <label><input type="checkbox" id="sdEnabled"> On</label>
+          <label>Keep from the video <select id="sdKeep"><option value="dialogue">Dialogue only</option>
+            <option value="all">All of its sound</option><option value="none">Nothing</option></select></label>
+          <label>Dialogue <input type="range" id="lv_dialogue" min="-30" max="12" step="1"> <span></span> dB</label>
+          <label>Ambience <input type="range" id="lv_ambience" min="-30" max="12" step="1"> <span></span> dB</label>
+          <label>Effects <input type="range" id="lv_effects" min="-30" max="12" step="1"> <span></span> dB</label>
+        </div>
+        <div class="row">
+          <button id="sdSave">Save and remix</button>
+          <button id="sdMake">Make the sound</button>
+          <button id="sdRespot">Spot the sound again</button>
+          <span class="hint">Music level and Remix are above. The music ducks under the dialogue; the ambience a little.</span>
+        </div>
+        <div id="sdErr" class="err" hidden></div>
+        <div id="sdBody">
+          <h4>Ambience</h4><div id="beds"></div>
+          <h4>Effects</h4><div id="spots"></div>
+          <div class="row">
+            <input id="newSpotText" class="grow" style="width:auto" placeholder="Add an effect at the playhead, e.g. a glass shatters on stone">
+            <label>Length <input id="newSpotLen" type="number" value="2" min="0.5" max="9" step="0.5" style="width:64px"> s</label>
+            <button id="addSpot">Add effect</button>
+          </div>
+        </div>
+      </div>
+      <div class="plan" id="voiceBox">
+        <h3>Voices</h3>
+        <div class="row controls">
+          <label><input type="checkbox" id="vOn"> Speak the script's lines again, one voice per character</label>
+        </div>
+        <div class="row">
+          <button id="vMake">Make the voices</button>
+          <button id="vReread">Read the lines again</button>
+          <span class="hint">Each character's voice: their Render Studio voice slot, else their own lines in the video, or
+            upload one. The Dialogue slider above sets their level; music and ambience duck under them.</span>
+        </div>
+        <div id="vErr" class="err" hidden></div>
+        <div id="vBody">
+          <h4>Cast</h4><div id="cast"></div>
+          <h4>Lines</h4><div id="lines"></div>
         </div>
       </div>
       <h3>Cues</h3>

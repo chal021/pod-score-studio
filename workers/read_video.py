@@ -4,7 +4,8 @@
   read_video.py JOB.json OUT.json
 JOB: {"video", "sections": [{"index","start","end","script"}], "note", "weights_dir", "frames_dir",
       "fps": 1.0, "max_frames": 14, "context": "film-level text (style line etc.)"}
-OUT: {"reads": [{"index", "summary", "mood", "intensity", "pace", "hits": [{"t","what","strength"}]}],
+OUT: {"reads": [{"index", "summary", "mood", "intensity", "pace", "hits": [{"t","what","strength"}],
+                 "ambience", "sounds": [{"t","what","seconds"}]}],   (mode "sound": only index/ambience/sounds, no plan)
       "plan": {"style","instruments","key","bpm","cues":[...]}}
 Prints "PROGRESS <done> <total> <message>" lines. Runs as its own process, so the GPU memory is freed
 when it exits (ACE-Step runs after it).
@@ -29,8 +30,28 @@ Look at what happens and how it feels. Answer with ONLY a JSON object, no other 
  "mood": "2-5 words for the emotion the music should carry (e.g. quiet dread, playful wonder, triumphant)",
  "intensity": 1-10 (1 = still and calm, 10 = the most intense moment of a film),
  "pace": "still" | "slow" | "moderate" | "fast" | "frantic",
- "hits": [{{"t": seconds (film time), "what": "a sudden moment the music should mark: an impact, a reveal, a door bursting open, a kiss", "strength": 1-10}}]}}
-Use an empty list for hits when nothing sudden happens. Judge the feeling from faces, movement, light and color."""
+ "hits": [{{"t": seconds (film time), "what": "a sudden moment the music should mark: an impact, a reveal, a door bursting open, a kiss", "strength": 1-10}}],
+ "ambience": "what this place itself sounds like, judged from what you see in these frames (setting, weather, time of day, fire, water, crowd, traffic, machines): 4-12 words a sound library would use",
+ "sounds": [{{"t": the time label of the frame where it happens, "what": "one sound a thing on screen makes at that moment, not a background sound from the ambience (an action, a step, an object handled or set down, cloth, an animal, a vehicle, fire flaring, water splashing): 3-8 words a sound library would use", "seconds": how long it lasts, 1-6}}]}}
+Use an empty list for hits when nothing sudden happens. For sounds, look at what moves or is touched in each frame: most
+shots have 1-4 such sounds (e.g. {{"t": 3.5, "what": "ceramic mug set down on a wooden table", "seconds": 1}}); steps, hands
+and objects go in sounds, not in ambience. Never list speech, voices or music. Judge the feeling from faces, movement,
+light and color."""
+
+SOUND_PROMPT = """You are a film sound designer, spotting a film for its sound effects.
+These frames are from {start:.1f}s to {end:.1f}s of a {total:.0f}-second film; each frame is labeled with its time.
+{context}{before}{script}
+Listen with your eyes: look at what moves or is touched in each frame, and what the place is. Answer with ONLY a JSON
+object, no other text:
+{{"ambience": "what this place itself sounds like, judged from what you see in these frames (setting, weather, time of day, fire, water, crowd, traffic, machines): 4-12 words a sound library would use",
+ "sounds": [{{"t": the time label of the frame where it happens, "what": "one sound a thing on screen makes at that moment, not a background sound from the ambience (an action, a step, an object handled or set down, cloth, an animal, a vehicle, fire flaring, water splashing): 3-8 words a sound library would use", "seconds": how long it lasts, 1-6}}]}}
+An example of the format, from a different film (a kitchen scene):
+{{"ambience": "quiet kitchen, refrigerator hum, rain on the window",
+ "sounds": [{{"t": 3.5, "what": "ceramic mug set down on a wooden table", "seconds": 1}},
+            {{"t": 6.5, "what": "chair scrapes on a tile floor", "seconds": 2}},
+            {{"t": 9.5, "what": "cat jumps onto a counter", "seconds": 1}}]}}
+Most shots have 1-4 such sounds; use an empty list only if nothing on screen moves. Steps, hands and objects in the
+sounds, not in the ambience. Never list speech, voices or music."""
 
 PLAN_PROMPT = """You are a film composer. Plan the music score for a {total:.0f}-second film from these notes about each part:
 {reads}
@@ -90,13 +111,35 @@ class Qwen:
         return self.proc.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0]
 
 
+NOT_SFX = re.compile(r"\b(talk\w*|chat\w*|speak\w*|speech|voices?|convers\w*|whisper\w*|laugh\w*|sing\w*|song|music\w*|melod\w*)\b", re.I)
+
+
+def clean_ambience(text: str) -> str:
+    """Drop the comma-separated phrases about people talking or music (the dialogue and score are separate)."""
+    return ", ".join(x.strip() for x in str(text or "").split(",") if x.strip() and not NOT_SFX.search(x))[:160]
+
+
+def parse_sounds(d: dict, sec: dict) -> tuple[str, list[dict]]:
+    out = []
+    for x in d.get("sounds") or []:
+        try:
+            t = float(x.get("t"))
+            secs = max(0.5, min(8.0, float(x.get("seconds") or 2)))
+        except (TypeError, ValueError, AttributeError):
+            continue
+        what = str(x.get("what", "")).strip()[:100]
+        if what and not NOT_SFX.search(what) and sec["start"] - 0.5 <= t <= sec["end"] + 0.5:
+            out.append({"t": round(max(sec["start"], t), 2), "what": what, "seconds": round(secs, 1)})
+    return clean_ambience(d.get("ambience")), out[:4]
+
+
 def read_section(q: Qwen, job: dict, sec: dict, before: str, total: float) -> dict:
     from PIL import Image
     span = sec["end"] - sec["start"]
     n = max(2, min(job.get("max_frames", 14), round(span * job.get("fps", 1.0))))
     frames = media.frames(Path(job["video"]), sec["start"], sec["end"], n,
                           Path(job["frames_dir"]) / f"s{sec['index']:03d}")
-    text = SECTION_PROMPT.format(
+    text = (SOUND_PROMPT if job.get("mode") == "sound" else SECTION_PROMPT).format(
         start=sec["start"], end=sec["end"], total=total,
         context=(f"About the film: {job['context']}\n" if job.get("context") else ""),
         before=(f"Just before this part: {before}\n" if before else ""),
@@ -107,12 +150,22 @@ def read_section(q: Qwen, job: dict, sec: dict, before: str, total: float) -> di
         content += [{"type": "text", "text": f"t={t:.1f}s:"}, {"type": "image"}]
         images.append(Image.open(f).convert("RGB"))
     content.append({"type": "text", "text": text})
+    if job.get("mode") == "sound":
+        for attempt in range(2):
+            d = first_json(q.ask(content, images, max_new_tokens=400))
+            if isinstance(d, dict) and ("ambience" in d or "sounds" in d):
+                break
+        else:
+            d = {}
+        amb, sounds = parse_sounds(d if isinstance(d, dict) else {}, sec)
+        return {"index": sec["index"], "ambience": amb, "sounds": sounds}
     for attempt in range(2):
-        d = first_json(q.ask(content, images))
+        d = first_json(q.ask(content, images, max_new_tokens=700))
         if isinstance(d, dict) and d.get("summary"):
             break
     else:
         d = {"summary": "", "mood": "", "intensity": 5, "pace": "moderate", "hits": []}
+    amb, sounds = parse_sounds(d, sec)
     hits = []
     for h in d.get("hits") or []:
         try:
@@ -128,7 +181,8 @@ def read_section(q: Qwen, job: dict, sec: dict, before: str, total: float) -> di
         intensity = 5
     return {"index": sec["index"], "start": sec["start"], "end": sec["end"],
             "summary": str(d.get("summary", ""))[:400], "mood": str(d.get("mood", ""))[:60],
-            "intensity": intensity, "pace": str(d.get("pace", "moderate"))[:12], "hits": hits}
+            "intensity": intensity, "pace": str(d.get("pace", "moderate"))[:12], "hits": hits,
+            "ambience": amb, "sounds": sounds}
 
 
 def plan(q: Qwen, reads: list[dict], note: str, total: float) -> dict:
@@ -156,8 +210,12 @@ def main() -> int:
         progress(k, len(secs) + 1, f"Watching {sec['start']:.0f}-{sec['end']:.0f}s ({k + 1}/{len(secs)})")
         r = read_section(q, job, sec, before, total)
         reads.append(r)
-        before = r["summary"]
+        before = r.get("summary") or r.get("ambience", "")
         out_path.with_suffix(".partial.json").write_text(json.dumps({"reads": reads}))
+    if job.get("mode") == "sound":
+        out_path.write_text(json.dumps({"reads": reads}, indent=1))
+        progress(len(secs) + 1, len(secs) + 1, "Spotting done")
+        return 0
     progress(len(secs), len(secs) + 1, "Planning the cues...")
     p = plan(q, reads, job.get("note", ""), total)
     out_path.write_text(json.dumps({"reads": reads, "plan": p}, indent=1))

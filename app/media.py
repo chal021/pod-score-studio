@@ -182,3 +182,57 @@ def mix(video: Path, score: Path, out: Path, mode: str, music_db: float, has_aud
         run(base + ["-filter_complex", fc, "-map", "[a]"] + tail)
     else:
         run(base + ["-filter_complex", f"[1:a]volume={music_db}dB,alimiter=limit=0.95[a]", "-map", "[a]"] + tail)
+
+
+def extract_audio(video: Path, out: Path) -> None:
+    run([FFMPEG, "-v", "error", "-y", "-i", str(video), "-vn", "-ac", "2", "-ar", "48000", "-c:a", "pcm_s16le", str(out)])
+
+
+def mix_full(video: Path, out: Path, keep: Path | None, key: Path | None, ambience: Path | None, effects: Path | None,
+             music: Path | None, levels: dict, music_db: float) -> None:
+    """Sound design mix: what is kept of the video's sound (dialogue, or all of it), ambience, effects and music.
+    The music ducks under the dialogue (key), the ambience a little."""
+    ins = [video]
+    def add(f: Path) -> int:
+        ins.append(f)
+        return len(ins) - 1
+    fmt = "aformat=sample_rates=48000:channel_layouts=stereo"
+    parts, fc = [], []
+    ki = add(key) if key else None
+    if ki is not None:
+        fc.append(f"[{ki}:a]{fmt},asplit=2[k1][k2]")
+    if keep:
+        i = add(keep)
+        fc.append(f"[{i}:a]{fmt},volume={levels.get('dialogue', 0)}dB[kp]")
+        parts.append("[kp]")
+    if ambience:
+        i = add(ambience)
+        fc.append(f"[{i}:a]{fmt},volume={levels.get('ambience', 0)}dB[am0]")
+        if ki is not None:
+            fc.append("[am0][k1]sidechaincompress=threshold=0.05:ratio=3:attack=30:release=500[am]")
+        else:
+            fc.append("[am0]anull[am]")
+        parts.append("[am]")
+    elif ki is not None:
+        fc.append("[k1]anullsink")
+    if effects:
+        i = add(effects)
+        fc.append(f"[{i}:a]{fmt},volume={levels.get('effects', 0)}dB[fx]")
+        parts.append("[fx]")
+    if music:
+        i = add(music)
+        fc.append(f"[{i}:a]{fmt},volume={music_db}dB[mu0]")
+        if ki is not None:
+            fc.append("[mu0][k2]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[mu]")
+        else:
+            fc.append("[mu0]anull[mu]")
+        parts.append("[mu]")
+    elif ki is not None:
+        fc.append("[k2]anullsink")
+    fc.append("".join(parts) + f"amix=inputs={len(parts)}:duration=longest:normalize=0,alimiter=limit=0.95[a]")
+    cmd = [FFMPEG, "-v", "error", "-y"]
+    for f in ins:
+        cmd += ["-i", str(f)]
+    cmd += ["-filter_complex", ";".join(fc), "-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac",
+            "-b:a", "256k", "-movflags", "+faststart", "-shortest", str(out)]
+    run(cmd)

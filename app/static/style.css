@@ -1,4 +1,5 @@
 :root { --bg:#14161b; --panel:#1d2027; --line:#2c313b; --text:#e6e8ec; --dim:#9aa1ad; --acc:#6aa6ff; --bad:#ff7a7a; --good:#7ad49a; }
+[hidden] { display:none !important; }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; }
 header { display:flex; align-items:center; gap:12px; padding:10px 16px; border-bottom:1px solid var(--line); }
@@ -45,3 +46,13 @@ label { display:block; margin:8px 0; color:var(--dim); } label > input, label > 
 .takes audio { height:30px; width:230px; }
 #reads div { padding:4px 0; border-bottom:1px solid var(--line); }
 @media (max-width: 800px) { #wrap { flex-direction:column; } aside { width:auto; border-right:none; border-bottom:1px solid var(--line); } }
+.chk { display:flex; gap:8px; align-items:center; color:var(--text); } .chk input { width:auto; }
+.controls input[type=checkbox] { width:auto; }
+h4 { margin:12px 0 6px; font-size:13px; color:var(--dim); }
+.snd { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:5px 0; border-bottom:1px solid var(--line); }
+.snd b { cursor:pointer; color:var(--acc); min-width:96px; font-weight:normal; }
+.snd .s-text { flex:1; min-width:160px; width:auto; } .snd input[type=number] { width:64px; } .snd input[type=checkbox] { width:auto; }
+.snd label { display:flex; gap:4px; align-items:center; margin:0; } .snd audio { height:28px; width:160px; }
+.snd.off { opacity:.5; }
+#timeline .spot { position:absolute; bottom:0; height:9px; width:3px; background:#ffd45a; }
+.snd select { width:auto; } .snd .l-a, .snd .l-b { width:72px; }

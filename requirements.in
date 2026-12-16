@@ -19,3 +19,9 @@ scipy
 pyyaml
 toml
 peft
+# stage 2: dialogue separation (Demucs, MIT) and Stable Audio Open's scheduler
+demucs==4.1.0
+julius
+lameenc
+sphn
+torchsde
