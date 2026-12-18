@@ -262,6 +262,8 @@ def design(job: dict, p: dict, rebuild: bool = False, relisten: bool = False) ->
         raise RuntimeError("no read yet: watch the film first")
     if relisten or not all("ambience" in r for r in reads):
         _step(job, "Listening to the film...", 0, 100)
+        if p.get("fitted_shots"):
+            media.attach_script(p["sections"], p["fitted_shots"])     # the scene text, as the current code reads it
         if FAKE:
             got = {r["index"]: {"ambience": "light wind, distant birds", "sounds": [
                 {"t": round(r["start"] + 1, 2), "what": "footsteps on gravel", "seconds": 2.0}]} for r in reads}

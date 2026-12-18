@@ -26,10 +26,19 @@ BED_XF = 2.0                    # crossfade between beds, and when a bed loops
 BED_RMS_DB = -30.0              # beds are levelled to this before their slider
 SPOT_PEAK_DB = -6.0             # effects are levelled to this peak before their slider
 KEEP = ("dialogue", "all", "none")
-LEVELS = {"dialogue": 0.0, "ambience": -4.0, "effects": -4.0}
+LEVELS = {"dialogue": 0.0, "ambience": -2.0, "effects": 0.0}
+MUSIC_DB = -13.0                # the music's starting level when sound design is on (-8 without)
 
 BED_PROMPT = "{text}, continuous background ambience, field recording, high quality, stereo"
 BED_NEG = "music, melody, speech, voices, talking, singing, low quality, distorted"
+BED_NEG_CROWD = "music, melody, singing, close-up speech, low quality, distorted"    # walla is the point here
+CROWD = re.compile(r"\b(crowd\w*|murmur\w*|walla|tavern|pub|bar|market\w*|party|restaurant|cafe|busy)\b", re.I)
+# picture words, not sounds: Stable Audio makes a vague drone from "candlelight, dim lighting, mysterious"
+VISUAL = re.compile(r"\b(light\w*|lit|candle\w*|dim\w*|dark\w*|shadow\w*|colou?r\w*|bright\w*|glow\w*|"
+                    r"mysterious|eerie|moody|gloomy|ominous|cozy|warm|cold|beautiful|scenic|view|visible)\b", re.I)
+SILENT = re.compile(r"\b(flicker\w*|glow\w*|shimmer\w*|sparkl\w*|light\w*|shadow\w*|smil\w*|looks?|stares?|gaz\w*)\b", re.I)
+SPOT_CANDIDATES = 3             # versions made per effect; the one with the clearest sound is kept
+FX_VERSION = "v2"               # bump to remake effects made by an older recipe
 SPOT_PROMPT = "{text}, single sound effect, foley, close, clean, isolated, high quality"
 SPOT_NEG = "music, melody, speech, voices, talking, background noise, ambience, low quality, distorted"
 
@@ -57,11 +66,17 @@ def _words(t: str) -> set[str]:
             {"the", "and", "with", "distant", "soft", "light", "gentle", "faint", "some", "sound", "sounds"}}
 
 
+def ambience_text(t: str) -> str:
+    """Only the phrases that name something you hear ("castle interior, candlelight" -> "castle interior")."""
+    parts = [x.strip() for x in str(t or "").split(",") if x.strip() and not VISUAL.search(x)]
+    return ", ".join(parts)[:160]
+
+
 def alike(a: str, b: str) -> bool:
     wa, wb = _words(a), _words(b)
     if not wa or not wb:
         return not wa and not wb
-    return len(wa & wb) / len(wa | wb) >= 0.4
+    return len(wa & wb) / len(wa | wb) >= 0.5
 
 
 def build(p: dict) -> None:
@@ -69,7 +84,7 @@ def build(p: dict) -> None:
     s = cfg(p)
     beds: list[dict] = []
     for r in p.get("reads", []):
-        text = str(r.get("ambience") or "").strip()[:160]
+        text = ambience_text(r.get("ambience"))
         if beds and (not text or alike(beds[-1]["text"], text)):
             beds[-1]["end"] = r["end"]
             continue
@@ -85,6 +100,8 @@ def build(p: dict) -> None:
         for x in r.get("sounds") or []:
             w = _words(x["what"])
             if not w or len(w & amb) >= max(1, len(w) - 1):     # just the ambience again
+                continue
+            if SILENT.search(x["what"]):                       # seen, not heard: a candle flickering
                 continue
             if any(abs(o["t"] - x["t"]) < 0.5 and alike(o["text"], x["what"]) for o in spots):
                 continue
@@ -106,7 +123,8 @@ def bed_gen_len(b: dict) -> float:
 
 
 def spot_gen_len(x: dict) -> float:
-    return round(min(10.0, max(2.0, float(x["seconds"]) + 1.0)), 1)
+    # Stable Audio Open makes poor, near-silent clicks when asked for 1-3 s: make longer, trim to the sound later
+    return round(min(10.0, max(5.0, float(x["seconds"]) + 2.0)), 1)
 
 
 def _name(kind: str, text: str, secs: float, seed: int) -> str:
@@ -122,13 +140,14 @@ def wanted(d: Path, p: dict) -> list[dict]:
         b["file"] = "beds/" + _name("bed", b["text"], n, b["seed"])
         if not (d / "sound" / b["file"]).exists():
             items.append({"file": str(d / "sound" / b["file"]), "prompt": BED_PROMPT.format(text=b["text"]),
-                          "negative": BED_NEG, "seconds": n, "seed": 1000 * b["id"] + b["seed"], "what": f"ambience: {b['text']}"})
+                          "negative": BED_NEG_CROWD if CROWD.search(b["text"]) else BED_NEG, "seconds": n, "seed": 1000 * b["id"] + b["seed"], "what": f"ambience: {b['text']}"})
     for x in s["spots"]:
         n = spot_gen_len(x)
-        x["file"] = "fx/" + _name("fx", x["text"], n, x["seed"])
+        x["file"] = "fx/" + _name("fx" + FX_VERSION, x["text"], n, x["seed"])
         if x.get("on", True) and not (d / "sound" / x["file"]).exists():
             items.append({"file": str(d / "sound" / x["file"]), "prompt": SPOT_PROMPT.format(text=x["text"]),
-                          "negative": SPOT_NEG, "seconds": n, "seed": 7919 * x["id"] + x["seed"], "what": f"effect: {x['text']}"})
+                          "negative": SPOT_NEG, "seconds": n, "seed": 7919 * x["id"] + x["seed"], "what": f"effect: {x['text']}",
+                          "candidates": SPOT_CANDIDATES})
     return items
 
 
@@ -162,6 +181,18 @@ def _loop(x: np.ndarray, n: int) -> np.ndarray:
         mixz = out[-xf:] * ramp[::-1] + x[:xf] * ramp if xf else np.zeros((0, 2), np.float32)
         out = np.concatenate([head, mixz, x[xf:]])
     return out[:n]
+
+
+def _sound_end(x: np.ndarray) -> int:
+    """Where the sound has died away: the last 20 ms frame within 35 dB of the loudest, plus a short tail."""
+    hop = int(0.02 * SR)
+    n = len(x) // hop
+    if n == 0:
+        return len(x)
+    rms = np.sqrt((x[: n * hop].mean(axis=1).reshape(n, hop) ** 2).mean(axis=1) + 1e-12)
+    db = 20 * np.log10(rms)
+    loud = np.nonzero(db > db.max() - 35)[0]
+    return min(len(x), (int(loud[-1]) + 1) * hop + int(0.25 * SR)) if len(loud) else len(x)
 
 
 def _onset(x: np.ndarray) -> int:
@@ -213,7 +244,8 @@ def assemble(d: Path, p: dict, duration: float) -> list[str]:
             notes.append(f"effect {x_['id']} not made yet")
             continue
         x = _load(f)
-        x = x[_onset(x):][: int(float(x_["seconds"]) * SR + 0.3 * SR)].copy()
+        x = x[_onset(x):]
+        x = x[: min(_sound_end(x), int((float(x_["seconds"]) + 1.0) * SR))].copy()
         t = min(len(x), int(0.3 * SR))
         if t:
             x[-t:] *= np.linspace(1, 0, t, dtype=np.float32)[:, None]

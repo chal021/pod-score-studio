@@ -95,10 +95,24 @@ def fit_shots(shots: list[dict], duration: float) -> list[dict]:
     return out
 
 
+def scene_text(prompt: str) -> str:
+    """The part of a Render Studio shot prompt that says what happens (and what we hear), without the boilerplate
+    in front of it (file note, subject definitions, retention analysis, lighting rules)."""
+    t = " ".join(str(prompt or "").split())
+    i = t.find("detailed_description:")
+    if i >= 0:
+        t = t[i + len("detailed_description:"):]
+        j = t.find("[Shot 1]")
+        if j >= 0:
+            t = t[j + len("[Shot 1]"):]
+    t = re.sub(r"\bnon_diegetic_music:\s*\S+", "", t)
+    return t.replace("overall_soundscape:", "Sound:").strip()
+
+
 def attach_script(sections: list[dict], shots: list[dict]) -> None:
     """Give each section the text of the shots it overlaps (what happens there, from the script)."""
     for sec in sections:
-        parts = [s["text"] for s in shots if s["start"] < sec["end"] - 0.2 and s["end"] > sec["start"] + 0.2]
+        parts = [scene_text(s["text"]) for s in shots if s["start"] < sec["end"] - 0.2 and s["end"] > sec["start"] + 0.2]
         sec["script"] = " ".join(parts)[:1500]
 
 
@@ -128,7 +142,7 @@ def open_render_zip(zpath: Path, dest: Path) -> dict:
             finally:
                 tmp.unlink(missing_ok=True)
             text = zf.read(prompts[key]).decode("utf-8", "replace") if key in prompts else ""
-            shots.append({"label": key, "seconds": secs, "text": " ".join(text.split())[:3000]})
+            shots.append({"label": key, "seconds": secs, "text": scene_text(text)[:3000]})
     return {"video": dest / "source.mp4", "shots": shots}
 
 
@@ -217,13 +231,19 @@ def mix_full(video: Path, out: Path, keep: Path | None, key: Path | None, ambien
         fc.append("[k1]anullsink")
     if effects:
         i = add(effects)
-        fc.append(f"[{i}:a]{fmt},volume={levels.get('effects', 0)}dB[fx]")
+        fc.append(f"[{i}:a]{fmt},volume={levels.get('effects', 0)}dB" + (",asplit=2[fx][fxk]" if music else "[fx]"))
         parts.append("[fx]")
     if music:
         i = add(music)
         fc.append(f"[{i}:a]{fmt},volume={music_db}dB[mu0]")
-        if ki is not None:
+        # the music ducks under the dialogue, and a little under the effects so they are heard
+        if ki is not None and effects:
+            fc.append("[k2][fxk]amix=inputs=2:normalize=0[kk]")
+            fc.append("[mu0][kk]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[mu]")
+        elif ki is not None:
             fc.append("[mu0][k2]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[mu]")
+        elif effects:
+            fc.append("[mu0][fxk]sidechaincompress=threshold=0.06:ratio=3:attack=10:release=300[mu]")
         else:
             fc.append("[mu0]anull[mu]")
         parts.append("[mu]")

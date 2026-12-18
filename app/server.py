@@ -176,6 +176,8 @@ async def new_project(name: str = Form(""), note: str = Form(""), script: str = 
     p["music_db"] = 0.0 if p["mode"] == "replace" else -8.0
     p["quality"] = quality if quality in pipeline.QUALITY else pipeline.DEFAULT_QUALITY
     p["sound"] = sound.new_cfg(sound_design == "1")
+    if p["sound"]["enabled"]:
+        p["music_db"] = sound.MUSIC_DB      # with ambience and effects under it, the score sits lower
     p["voices"] = {"enabled": new_voices == "1" and bool(p.get("render"))}
     store.save(p)
     j = _submit(p["id"], "score")

@@ -23,6 +23,21 @@ def progress(done: int, total: int, msg: str) -> None:
     print(f"PROGRESS {done} {total} {msg}", flush=True)
 
 
+def clarity(w, sr: int) -> float:
+    """How clearly a generated effect contains one sound: its loudest moment well above its quiet floor,
+    and not near-silent overall (those come out as blips once levelled)."""
+    import numpy as np
+    m = w.mean(axis=0)
+    hop = int(0.02 * sr)
+    n = len(m) // hop
+    if n < 5:
+        return -1e9
+    db = 20 * np.log10(np.sqrt((m[: n * hop].reshape(n, hop) ** 2).mean(axis=1) + 1e-12))
+    peak, floor = float(db.max()), float(np.percentile(db, 20))
+    busy = float((db > peak - 20).mean())          # share of the clip that is the sound itself
+    return (peak - floor) + 2 * min(0.0, peak + 30) + 10 * min(busy, 0.3)
+
+
 def separate(src: str, out: str) -> None:
     import soundfile as sf
     import torch
@@ -68,10 +83,11 @@ def main() -> int:
         for it in items:
             progress(done, total, f"Making {it['what'][:60]}")
             try:
-                a = pipe(it["prompt"], negative_prompt=it.get("negative") or None,
-                         num_inference_steps=int(job.get("steps", 100)), audio_end_in_s=float(it["seconds"]),
-                         num_waveforms_per_prompt=1,
-                         generator=torch.Generator("cuda").manual_seed(int(it["seed"]))).audios[0]
+                outs = pipe(it["prompt"], negative_prompt=it.get("negative") or None,
+                            num_inference_steps=int(job.get("steps", 100)), audio_end_in_s=float(it["seconds"]),
+                            num_waveforms_per_prompt=int(it.get("candidates") or 1),
+                            generator=torch.Generator("cuda").manual_seed(int(it["seed"]))).audios
+                a = max(outs, key=lambda w: clarity(w.float().cpu().numpy(), sr)) if len(outs) > 1 else outs[0]
                 Path(it["file"]).parent.mkdir(parents=True, exist_ok=True)
                 sf.write(it["file"], a.float().cpu().numpy().T, sr, subtype="FLOAT")
                 made.append(it["file"])

@@ -31,7 +31,7 @@ Look at what happens and how it feels. Answer with ONLY a JSON object, no other 
  "intensity": 1-10 (1 = still and calm, 10 = the most intense moment of a film),
  "pace": "still" | "slow" | "moderate" | "fast" | "frantic",
  "hits": [{{"t": seconds (film time), "what": "a sudden moment the music should mark: an impact, a reveal, a door bursting open, a kiss", "strength": 1-10}}],
- "ambience": "what this place itself sounds like, judged from what you see in these frames (setting, weather, time of day, fire, water, crowd, traffic, machines): 4-12 words a sound library would use",
+ "ambience": "what this place itself sounds like, judged from what you see in these frames (setting, weather, fire, water, crowd, traffic, machines): 4-12 words a sound library would use, naming things that make a sound (not light or colour)",
  "sounds": [{{"t": the time label of the frame where it happens, "what": "one sound a thing on screen makes at that moment, not a background sound from the ambience (an action, a step, an object handled or set down, cloth, an animal, a vehicle, fire flaring, water splashing): 3-8 words a sound library would use", "seconds": how long it lasts, 1-6}}]}}
 Use an empty list for hits when nothing sudden happens. For sounds, look at what moves or is touched in each frame: most
 shots have 1-4 such sounds (e.g. {{"t": 3.5, "what": "ceramic mug set down on a wooden table", "seconds": 1}}); steps, hands
@@ -43,13 +43,14 @@ These frames are from {start:.1f}s to {end:.1f}s of a {total:.0f}-second film; e
 {context}{before}{script}
 Listen with your eyes: look at what moves or is touched in each frame, and what the place is. Answer with ONLY a JSON
 object, no other text:
-{{"ambience": "what this place itself sounds like, judged from what you see in these frames (setting, weather, time of day, fire, water, crowd, traffic, machines): 4-12 words a sound library would use",
+{{"ambience": "what this place itself sounds like, judged from what you see in these frames (setting, weather, fire, water, crowd, traffic, machines): 4-12 words a sound library would use, naming things that make a sound (not light or colour)",
  "sounds": [{{"t": the time label of the frame where it happens, "what": "one sound a thing on screen makes at that moment, not a background sound from the ambience (an action, a step, an object handled or set down, cloth, an animal, a vehicle, fire flaring, water splashing): 3-8 words a sound library would use", "seconds": how long it lasts, 1-6}}]}}
 An example of the format, from a different film (a kitchen scene):
 {{"ambience": "quiet kitchen, refrigerator hum, rain on the window",
  "sounds": [{{"t": 3.5, "what": "ceramic mug set down on a wooden table", "seconds": 1}},
             {{"t": 6.5, "what": "chair scrapes on a tile floor", "seconds": 2}},
             {{"t": 9.5, "what": "cat jumps onto a counter", "seconds": 1}}]}}
+When the script says what we hear (people talking in a crowded room, a storm outside, a door), use it.
 Most shots have 1-4 such sounds; use an empty list only if nothing on screen moves. Steps, hands and objects in the
 sounds, not in the ambience. Never list speech, voices or music."""
 
@@ -119,18 +120,29 @@ def clean_ambience(text: str) -> str:
     return ", ".join(x.strip() for x in str(text or "").split(",") if x.strip() and not NOT_SFX.search(x))[:160]
 
 
+def _num(v, default: float | None = None) -> float:
+    if isinstance(v, (int, float)):
+        return float(v)
+    m = re.search(r"-?\d+(?:\.\d+)?", str(v or ""))
+    if not m:
+        if default is not None:
+            return default
+        raise ValueError(v)
+    return float(m.group())
+
+
 def parse_sounds(d: dict, sec: dict) -> tuple[str, list[dict]]:
     out = []
     for x in d.get("sounds") or []:
         try:
-            t = float(x.get("t"))
-            secs = max(0.5, min(8.0, float(x.get("seconds") or 2)))
+            t = _num(x.get("t"))                    # Qwen writes 4.6, "4.6" or "4.6s" (the frame labels say "t=4.6s")
+            secs = max(0.5, min(8.0, _num(x.get("seconds"), 2.0) or 2.0))
         except (TypeError, ValueError, AttributeError):
             continue
         what = str(x.get("what", "")).strip()[:100]
         if what and not NOT_SFX.search(what) and sec["start"] - 0.5 <= t <= sec["end"] + 0.5:
             out.append({"t": round(max(sec["start"], t), 2), "what": what, "seconds": round(secs, 1)})
-    return clean_ambience(d.get("ambience")), out[:4]
+    return clean_ambience(d.get("ambience")), out[:6]
 
 
 def read_section(q: Qwen, job: dict, sec: dict, before: str, total: float) -> dict:
@@ -152,7 +164,9 @@ def read_section(q: Qwen, job: dict, sec: dict, before: str, total: float) -> di
     content.append({"type": "text", "text": text})
     if job.get("mode") == "sound":
         for attempt in range(2):
-            d = first_json(q.ask(content, images, max_new_tokens=400))
+            raw = q.ask(content, images, max_new_tokens=400)
+            print(f"RAW sound {sec['index']}: {' '.join(raw.split())[:600]}", flush=True)
+            d = first_json(raw)
             if isinstance(d, dict) and ("ambience" in d or "sounds" in d):
                 break
         else:
@@ -169,7 +183,7 @@ def read_section(q: Qwen, job: dict, sec: dict, before: str, total: float) -> di
     hits = []
     for h in d.get("hits") or []:
         try:
-            t = float(h.get("t"))
+            t = _num(h.get("t"))
         except (TypeError, ValueError, AttributeError):
             continue
         if sec["start"] - 0.5 <= t <= sec["end"] + 0.5:

@@ -85,7 +85,7 @@ def read_zip(zp: Path, d: Path) -> dict:
     return out
 
 
-VERB_TAIL = re.compile(r"\s*(?:\(S\d+\))?\s*(?:(?:to|at|toward|towards) [^:<]{0,60}?)?\s*(?:\(S\d+\))?\s*:?\s*$", re.I)
+VERB_TAIL = re.compile(r"\s*(?:\(S\d+\))?\s*(?:(?:to|at|toward|towards) [^:<]{0,60}?)?\s*(?:\(S\d+\))?\s*[:,]?\s*$", re.I)
 
 
 def _speaker(ctx: str, labels: list[str]) -> tuple[str, str]:
@@ -106,6 +106,32 @@ def _speaker(ctx: str, labels: list[str]) -> tuple[str, str]:
     return best, (how if len(how.split()) >= 3 else "")[:120]
 
 
+PRONOUN_RE = re.compile(r"\b(he|she|they|i|we)\s*(?:\(S\d+\))?\s*$", re.I)
+
+
+def _last_subject(sents: list[str], labels: list[str]) -> str:
+    """The character a sentence opens with ("Alucard talks to the bartender." -> Alucard), latest first.
+    Sentences that open with something else ("Both the bartender and Alucard are...") are skipped."""
+    for sent in reversed(sents):
+        for lab in labels:
+            if re.match(rf"\s*(?:the\s+)?{re.escape(lab)}\b", sent, re.I):
+                return lab
+    return ""
+
+
+def _pronoun_how(sent: str) -> str:
+    """Delivery words before "he says": "In a very calm voice he says," -> "In a very calm voice"."""
+    verb = next((m for m in reversed(list(SAYS_RE.finditer(sent))) if VERB_TAIL.fullmatch(sent[m.end():])), None)
+    if not verb:
+        return ""
+    head = sent[:verb.start()]
+    if not PRONOUN_RE.search(head):
+        return ""
+    how = PRONOUN_RE.sub("", head)
+    how = re.sub(r"[\s,:;-]+", " ", re.sub(r"\(S\d+\)", "", how)).strip(" .,:")
+    return (how if len(how.split()) >= 2 else "")[:120]
+
+
 def parse_lines(info: dict, shots: list[dict]) -> list[dict]:
     """Dialogue lines from the shot prompts, in film order. shots: the project's fitted shots (label, start, seconds)."""
     labels = sorted(info["characters"], key=len, reverse=True)
@@ -118,10 +144,16 @@ def parse_lines(info: dict, shots: list[dict]) -> list[dict]:
             if not words:
                 continue
             ctx = text[max(prev_end, m.start() - 300):m.start()]
-            sent = re.split(r"(?<=[.!?])\s+(?=[A-Z])", ctx)[-1]
+            sents = re.split(r"(?<=[.!?])\s+(?=[A-Z])", ctx)
+            sent = sents[-1]
             who, how = _speaker(sent, labels)
             if not who:
-                who, how = _speaker(ctx, labels)
+                # "In a very calm voice he says," : the speaker is the last character who did something before
+                who = _last_subject(sents[:-1], labels)
+                how = _pronoun_how(sent) if who else ""
+            if not who:
+                who, _ = _speaker(ctx, labels)
+                how = ""
             lines.append({"id": len(lines) + 1, "shot": k, "speaker": who, "lang": (m.group(1) or "English").strip(),
                           "text": words[:400], "how": how, "start": 0.0, "end": 0.0, "seed": 0, "db": 0.0,
                           "on": True, "file": ""})
@@ -130,7 +162,11 @@ def parse_lines(info: dict, shots: list[dict]) -> list[dict]:
 
 
 # ------------------------------------------------------------------ where people talk
-def speech_segments(x: np.ndarray, sr: int, gap: float = 0.35, min_len: float = 0.25) -> list[tuple[float, float]]:
+SHOT_RANGE_DB = 20     # talking is within this much of the shot's loudest speech; quieter is crowd chatter or bleed
+
+
+def speech_segments(x: np.ndarray, sr: int, gap: float = 0.35, min_len: float = 0.25,
+                    shots: list[tuple[float, float]] | None = None) -> list[tuple[float, float]]:
     mono = x.mean(axis=1) if x.ndim == 2 else x
     hop = int(0.02 * sr)
     n = len(mono) // hop
@@ -138,7 +174,12 @@ def speech_segments(x: np.ndarray, sr: int, gap: float = 0.35, min_len: float = 
         return []
     rms = np.sqrt((mono[: n * hop].reshape(n, hop) ** 2).mean(axis=1) + 1e-12)
     db = 20 * np.log10(rms)
-    thr = max(float(np.percentile(db, 99)) - 30, -50.0)
+    thr = np.full(n, max(float(np.percentile(db, 99)) - 30, -50.0))
+    for s0, s1 in shots or []:
+        i0, i1 = int(s0 * sr / hop), min(n, int(s1 * sr / hop))
+        if i1 - i0 > 10:
+            # per shot: background talk (a crowd, a room full of people) is far quieter than the line itself
+            thr[i0:i1] = np.maximum(thr[i0:i1], float(np.percentile(db[i0:i1], 99)) - SHOT_RANGE_DB)
     on = db > thr
     segs, i = [], 0
     while i < n:
@@ -165,7 +206,8 @@ def place(lines: list[dict], shots: list[dict], dialogue: Path | None) -> None:
     if dialogue and dialogue.is_file():
         import soundfile as sf
         x, sr = sf.read(str(dialogue), dtype="float32", always_2d=True)
-        segs_all = speech_segments(x, sr)
+        segs_all = speech_segments(x, sr, shots=[(float(sh["start"]), float(sh.get("end", sh["start"] + sh["seconds"])))
+                                                 for sh in shots])
     for k, sh in enumerate(shots):
         mine = [ln for ln in lines if ln["shot"] == k]
         if not mine:
